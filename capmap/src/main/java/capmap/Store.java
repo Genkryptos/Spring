@@ -1,0 +1,90 @@
+package capmap;
+
+import capmap.Model.*;
+import java.nio.file.*;
+import java.sql.*;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** SQLite persistence. The code tables are rebuilt on every index run; capability tables are left alone. */
+final class Store implements AutoCloseable {
+    final Connection db;
+    Store(Path file) throws Exception {
+        if (file.toAbsolutePath().getParent() != null) Files.createDirectories(file.toAbsolutePath().getParent());
+        db = DriverManager.getConnection("jdbc:sqlite:" + file);
+        try (Statement s = db.createStatement()) {
+            for (String q : """
+                create table if not exists code_index(id text primary key, kind text, name text, type text, file text, line_start int, line_end int, hash text, annotations text, reached text, flow_count int);
+                create table if not exists code_edge(from_id text, to_id text, type text, confidence text, reason text, line int);
+                create table if not exists signal(method_id text, kind text, text text, line int);
+                create table if not exists flow(id integer primary key, kind text, trigger text, entry_id text, confidence text);
+                create table if not exists flow_step(flow_id int, method_id text, depth int, confidence text, via text);
+                create table if not exists flow_exit(flow_id int, kind text, op text, target text, method_id text, line int, confidence text);
+                create table if not exists flow_link(from_flow int, to_flow int);
+                create table if not exists capability(id integer primary key, name text, description text, actor text, trigger_type text, rules_json text, effects_json text);
+                create table if not exists capability_code(capability_id int, code_id text, role text);
+                create index if not exists edge_from on code_edge(from_id);
+                create index if not exists edge_to on code_edge(to_id);
+                create index if not exists step_flow on flow_step(flow_id);
+                create virtual table if not exists code_fts using fts5(id unindexed, words)""".split(";\\s*\\n")) s.execute(q);
+        }
+    }
+    private void batch(String sql, List<Object[]> rows) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement(sql)) {
+            for (Object[] r : rows) { for (int i = 0; i < r.length; i++) ps.setObject(i + 1, r[i]); ps.addBatch(); }
+            ps.executeBatch();
+        }
+    }
+    /** Returns added, changed and removed method ids compared with the previous run. */
+    Map<String, List<String>> save(Project p, FlowBuilder fb) throws SQLException {
+        Map<String, String> old = new HashMap<>();
+        try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("select id,hash from code_index where kind='METHOD'")) { while (r.next()) old.put(r.getString(1), r.getString(2)); }
+        db.setAutoCommit(false);
+        try (Statement s = db.createStatement()) { for (String t : List.of("code_index", "code_edge", "signal", "flow", "flow_step", "flow_exit", "flow_link", "code_fts")) s.execute("delete from " + t); }
+        List<Object[]> code = new ArrayList<>(), sig = new ArrayList<>(), fts = new ArrayList<>(), edges = new ArrayList<>(), flows = new ArrayList<>(), steps = new ArrayList<>(), exits = new ArrayList<>(), links = new ArrayList<>();
+        for (Type t : p.types.values()) {
+            code.add(new Object[]{t.id, t.kind, t.simple, null, t.file, t.start, t.end, t.hash, names(t.anns), null, null});
+            for (Signal s : t.constraints) sig.add(new Object[]{t.id, s.kind(), s.text(), s.line()});
+        }
+        Map<String, List<String>> diff = new TreeMap<>(Map.of("added", new ArrayList<>(), "changed", new ArrayList<>(), "removed", new ArrayList<>()));
+        for (Method m : p.methods.values()) {
+            int n = fb.usedBy.getOrDefault(m.id, Set.of()).size();
+            code.add(new Object[]{m.id, "METHOD", m.name, m.type, m.file, m.start, m.end, m.hash, names(m.anns), n > 0 ? "FLOW" : fb.unreachedReason(m), n});
+            for (Signal s : m.signals) sig.add(new Object[]{m.id, s.kind(), s.text(), s.line()});
+            fts.add(new Object[]{m.id, words(m.label() + " " + m.signals.stream().map(Signal::text).collect(Collectors.joining(" ")) + " " + m.source)});
+            String h = old.remove(m.id); if (h == null) diff.get("added").add(m.id); else if (!h.equals(m.hash)) diff.get("changed").add(m.id);
+        }
+        diff.get("removed").addAll(old.keySet());
+        for (Edge e : fb.edges) edges.add(new Object[]{e.from(), e.to(), e.type(), e.sure().name(), e.why(), e.line()});
+        for (var i : p.impls.entrySet()) for (Impl m : i.getValue()) if (!m.method().equals(i.getKey())) edges.add(new Object[]{m.method(), i.getKey(), "IMPLEMENTS", "CERTAIN", m.type(), 0});
+        for (Flow f : fb.flows) {
+            flows.add(new Object[]{f.id, f.kind, f.trigger, f.entry, f.sure.name()});
+            for (Step s : f.steps) steps.add(new Object[]{f.id, s.method(), s.depth(), s.sure().name(), s.via()});
+            for (Exit x : f.exits) exits.add(new Object[]{f.id, x.kind(), x.op(), x.target(), x.method(), x.line(), x.sure().name()});
+            for (int t : f.triggers) links.add(new Object[]{f.id, t});
+        }
+        batch("insert into code_index values(?,?,?,?,?,?,?,?,?,?,?)", code); batch("insert into signal values(?,?,?,?)", sig); batch("insert into code_fts values(?,?)", fts);
+        batch("insert into code_edge values(?,?,?,?,?,?)", edges); batch("insert into flow values(?,?,?,?,?)", flows); batch("insert into flow_step values(?,?,?,?,?)", steps);
+        batch("insert into flow_exit values(?,?,?,?,?,?,?)", exits); batch("insert into flow_link values(?,?)", links);
+        db.commit(); db.setAutoCommit(true);
+        return diff;
+    }
+    private static String names(List<Ann> a) { return a.stream().map(Ann::name).collect(Collectors.joining(",")); }
+    /** Splits camelCase so "transfer limit" finds transferLimitExceeded. */
+    static String words(String s) { return s + " " + s.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replaceAll("[^A-Za-z0-9]+", " "); }
+
+    List<String> search(String text) throws SQLException {
+        String q = Arrays.stream(text.split("[^A-Za-z0-9]+")).filter(w -> !w.isBlank()).map(w -> "\"" + w + "\"*").collect(Collectors.joining(" OR "));
+        List<String> out = new ArrayList<>();
+        if (q.isEmpty()) return out;
+        try (PreparedStatement ps = db.prepareStatement("""
+                select c.id, c.file, c.line_start, c.reached, (select group_concat(f.id || ' ' || f.trigger, '; ') from flow_step s join flow f on f.id=s.flow_id where s.method_id=c.id)
+                from code_fts join code_index c on c.id=code_fts.id where code_fts match ? and not (c.reached='DECLARATION' and exists(select 1 from code_edge e where e.to_id=c.id and e.type='IMPLEMENTS')) order by bm25(code_fts) limit 10""")) {
+            ps.setString(1, q);
+            try (ResultSet r = ps.executeQuery()) { while (r.next()) out.add(r.getString(1).replaceAll("^.*\\.(?=[^.]*#)", "") + "\n    " + r.getString(2) + ":" + r.getInt(3)
+                    + "\n    flows: " + (r.getString(5) == null ? "none (" + r.getString(4) + ")" : r.getString(5))); }
+        }
+        return out;
+    }
+    @Override public void close() throws SQLException { db.close(); }
+}
