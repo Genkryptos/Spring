@@ -25,7 +25,7 @@ final class Model {
 
     static final class Type {
         String id, simple, file, kind, table, entity, beanName; int start, end;
-        boolean isAbstract, bean, primary, mapstruct; String hash;
+        boolean isAbstract, bean, primary, mapstruct, generated; String hash;
         final List<Ann> anns = new ArrayList<>();
         final Set<String> supers = new LinkedHashSet<>();          // simple names, all levels
         final List<Signal> constraints = new ArrayList<>();
@@ -56,6 +56,8 @@ final class Model {
         final Map<String, List<Impl>> impls = new HashMap<>();
         /** MyBatis XML statements: "mapper type#method" -> READ or WRITE */
         final Map<String, String> sql = new HashMap<>();
+        /** Methods that carry an entry annotation but whose class Spring never creates */
+        final Map<String, String> notWired = new TreeMap<>();
         final Set<String> warnings = new TreeSet<>();
         int files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
         final List<String> unresolved = new ArrayList<>();
@@ -64,11 +66,11 @@ final class Model {
     record Step(String method, int depth, Sure sure, String via, boolean core) {}
     record Exit(String kind, String op, String target, String method, int line, Sure sure) {}
     static final class Flow {
-        int id; String kind, trigger, entry; Sure sure = Sure.CERTAIN;
+        String id; String kind, trigger, entry; Sure sure = Sure.CERTAIN;
         final List<Step> steps = new ArrayList<>();
         final List<Exit> exits = new ArrayList<>();
         final List<String> gaps = new ArrayList<>();
-        final Set<Integer> triggers = new TreeSet<>();
+        final Set<String> triggers = new TreeSet<>();
     }
     private Model() {}
 }

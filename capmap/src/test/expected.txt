@@ -1,12 +1,24 @@
-  1  EVENT     OrderCancelled                                POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where order_id = ?
-  2  HTTP      DELETE /api/orders/{id}                       POSSIBLE   DB WRITE ORDERS,EVENT PUBLISH OrderCancelled,EVENT PUBLISH ${orders.audit.topic}
-  3  HTTP      GET /legacy/orders                            POSSIBLE   DB READ ORDERS
-  4  HTTP      GET /orders                                   POSSIBLE   DB READ ORDERS
-  5  HTTP      HEAD /legacy/orders                           POSSIBLE   DB READ ORDERS
-  6  HTTP      HEAD /orders                                  POSSIBLE   DB READ ORDERS
-  7  HTTP      POST /api/orders                              UNRESOLVED DB WRITE ORDERS,EVENT PUBLISH orders.created,HTTP CALL BankClient.debit
-  8  MESSAGE   orders.created                                POSSIBLE   DB WRITE JdbcTemplate: insert into SHIPMENT values (?)
-  9  SCHEDULE  {cron=[0 0 2 * * *]}                          POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where age > ?
+fe1d9ede1b  EVENT     OrderCancelled                                POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where order_id = ?
+a86f818251  HTTP      DELETE /api/orders/{id}                       POSSIBLE   DB WRITE ORDERS,EVENT PUBLISH OrderCancelled,EVENT PUBLISH ${orders.audit.topic}
+33a2450a74  HTTP      GET /legacy/orders                            POSSIBLE   DB READ ORDERS
+0aa582382a  HTTP      GET /orders                                   POSSIBLE   DB READ ORDERS
+13abccda76  HTTP      GET /ping                                     CERTAIN    -
+8ba29281b2  HTTP      HEAD /legacy/orders                           POSSIBLE   DB READ ORDERS
+2656885d8d  HTTP      HEAD /orders                                  POSSIBLE   DB READ ORDERS
+15b39f2853  HTTP      POST /api/orders                              UNRESOLVED DB WRITE ORDERS,EVENT PUBLISH orders.created,HTTP CALL BankClient.debit
+a001df4b71  HTTP      POST /stock                                   CERTAIN    -
+2bd9798622  MESSAGE   orders.created                                POSSIBLE   DB WRITE JdbcTemplate: insert into SHIPMENT values (?)
+7ac19a14cc  SCHEDULE  {cron=[0 0 2 * * *]}                          POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where age > ?
+11bd9cce4b  SCHEDULE  {fixedRate=[2000]}                            CERTAIN    -
+5bacec64af  SCHEDULE  {fixedRate=[3000]}                            CERTAIN    -
+3997901999  STARTUP   Bean cleanupTask                              CERTAIN    -
+## Entry points Spring never starts
+
+The annotation is there, but nothing creates the class as a bean. Usually switched-off code; if it does run, tell capmap how with the `bean` rule.
+
+- SCHEDULE {fixedRate=[1000]}: `SwitchedOffTask.run` src/main/java/shop/Wiring.java:10
+
+## Not in any flow and not explained
   "trigger": "OrderCancelled",
       "method": "Listeners.onCancelled",
       "via": "entry",
@@ -27,6 +39,9 @@
   "trigger": "GET /orders",
       "method": "OrderController.list",
       "via": "entry",
+  "trigger": "GET /ping",
+      "method": "BaseController.ping",
+      "via": "entry",
   "trigger": "HEAD /legacy/orders",
       "method": "OrderController.list",
       "via": "entry",
@@ -46,6 +61,19 @@
       "via": "CALLS: @Primary",
       "method": "CardGateway.charge",
       "via": "CALLS: @Qualifier(cardGateway)",
+  "trigger": "POST /stock",
+      "text": "require Assert.notNull(count, \"count is required\")",
+      "text": "if count > 100 -> Checks.fail(\"Not enough stock\")",
+      "text": "Checks.fail(\"Bad number\")",
+      "text": "IllegalStateException(message)",
+      "text": "if message == null -> return ",
+      "text": "IllegalStateException(\"not always\")",
+      "method": "StockController.take",
+      "via": "entry",
+      "method": "Checks.fail",
+      "via": "CALLS: resolved",
+      "method": "Checks.log",
+      "via": "CALLS: resolved",
   "trigger": "orders.created",
       "method": "Listeners.onCreated",
       "via": "entry",
@@ -56,3 +84,12 @@
       "via": "entry",
       "method": "Listeners.purge",
       "via": "CALLS: resolved",
+  "trigger": "{fixedRate=[2000]}",
+      "method": "CleanupTask.clean",
+      "via": "entry",
+  "trigger": "{fixedRate=[3000]}",
+      "method": "ReportTask.report",
+      "via": "entry",
+  "trigger": "Bean cleanupTask",
+      "method": "TaskConfig.cleanupTask",
+      "via": "entry",

@@ -12,15 +12,18 @@ final class Store implements AutoCloseable {
     Store(Path file) throws Exception {
         if (file.toAbsolutePath().getParent() != null) Files.createDirectories(file.toAbsolutePath().getParent());
         db = DriverManager.getConnection("jdbc:sqlite:" + file);
+        create();
+    }
+    private void create() throws SQLException {
         try (Statement s = db.createStatement()) {
             for (String q : """
                 create table if not exists code_index(id text primary key, kind text, name text, type text, file text, line_start int, line_end int, hash text, annotations text, reached text, flow_count int);
                 create table if not exists code_edge(from_id text, to_id text, type text, confidence text, reason text, line int);
                 create table if not exists signal(method_id text, kind text, text text, line int);
-                create table if not exists flow(id integer primary key, kind text, trigger text, entry_id text, confidence text);
-                create table if not exists flow_step(flow_id int, method_id text, depth int, confidence text, via text);
-                create table if not exists flow_exit(flow_id int, kind text, op text, target text, method_id text, line int, confidence text);
-                create table if not exists flow_link(from_flow int, to_flow int);
+                create table if not exists flow(id text primary key, kind text, trigger text, entry_id text, confidence text);
+                create table if not exists flow_step(flow_id text, method_id text, depth int, confidence text, via text);
+                create table if not exists flow_exit(flow_id text, kind text, op text, target text, method_id text, line int, confidence text);
+                create table if not exists flow_link(from_flow text, to_flow text);
                 create table if not exists capability(id integer primary key, name text, description text, actor text, trigger_type text, rules_json text, effects_json text);
                 create table if not exists capability_code(capability_id int, code_id text, role text);
                 create index if not exists edge_from on code_edge(from_id);
@@ -40,7 +43,8 @@ final class Store implements AutoCloseable {
         Map<String, String> old = new HashMap<>();
         try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("select id,hash from code_index where kind='METHOD'")) { while (r.next()) old.put(r.getString(1), r.getString(2)); }
         db.setAutoCommit(false);
-        try (Statement s = db.createStatement()) { for (String t : List.of("code_index", "code_edge", "signal", "flow", "flow_step", "flow_exit", "flow_link", "code_fts")) s.execute("delete from " + t); }
+        try (Statement s = db.createStatement()) { for (String t : List.of("code_index", "code_edge", "signal", "flow", "flow_step", "flow_exit", "flow_link", "code_fts")) s.execute("drop table if exists " + t); }
+        create();                                             // drop, not delete: an older index may have other columns
         List<Object[]> code = new ArrayList<>(), sig = new ArrayList<>(), fts = new ArrayList<>(), edges = new ArrayList<>(), flows = new ArrayList<>(), steps = new ArrayList<>(), exits = new ArrayList<>(), links = new ArrayList<>();
         for (Type t : p.types.values()) {
             code.add(new Object[]{t.id, t.kind, t.simple, null, t.file, t.start, t.end, t.hash, names(t.anns), null, null});
@@ -51,7 +55,7 @@ final class Store implements AutoCloseable {
             int n = fb.usedBy.getOrDefault(m.id, Set.of()).size();
             code.add(new Object[]{m.id, "METHOD", m.name, m.type, m.file, m.start, m.end, m.hash, names(m.anns), n > 0 ? "FLOW" : fb.unreachedReason(m), n});
             for (Signal s : m.signals) sig.add(new Object[]{m.id, s.kind(), s.text(), s.line()});
-            fts.add(new Object[]{m.id, words(m.label() + " " + m.signals.stream().map(Signal::text).collect(Collectors.joining(" ")) + " " + m.source)});
+            if (!p.types.get(m.type).generated) fts.add(new Object[]{m.id, words(m.label() + " " + m.signals.stream().map(Signal::text).collect(Collectors.joining(" ")) + " " + m.source)});
             String h = old.remove(m.id); if (h == null) diff.get("added").add(m.id); else if (!h.equals(m.hash)) diff.get("changed").add(m.id);
         }
         diff.get("removed").addAll(old.keySet());
@@ -61,7 +65,7 @@ final class Store implements AutoCloseable {
             flows.add(new Object[]{f.id, f.kind, f.trigger, f.entry, f.sure.name()});
             for (Step s : f.steps) steps.add(new Object[]{f.id, s.method(), s.depth(), s.sure().name(), s.via()});
             for (Exit x : f.exits) exits.add(new Object[]{f.id, x.kind(), x.op(), x.target(), x.method(), x.line(), x.sure().name()});
-            for (int t : f.triggers) links.add(new Object[]{f.id, t});
+            for (String t : f.triggers) links.add(new Object[]{f.id, t});
         }
         batch("insert into code_index values(?,?,?,?,?,?,?,?,?,?,?)", code); batch("insert into signal values(?,?,?,?)", sig); batch("insert into code_fts values(?,?)", fts);
         batch("insert into code_edge values(?,?,?,?,?,?)", edges); batch("insert into flow values(?,?,?,?,?)", flows); batch("insert into flow_step values(?,?,?,?,?)", steps);

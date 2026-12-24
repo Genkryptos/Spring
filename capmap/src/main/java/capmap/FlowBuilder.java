@@ -9,7 +9,7 @@ final class FlowBuilder {
     private final Project p; private final Rules rules;
     final List<Edge> edges = new ArrayList<>();
     final List<Flow> flows = new ArrayList<>();
-    final Map<String, Set<Integer>> usedBy = new HashMap<>();
+    final Map<String, Set<String>> usedBy = new HashMap<>();
     private final Map<String, List<Edge>> out = new HashMap<>();
     private final Map<String, List<Exit>> exits = new HashMap<>();
     private final Map<String, List<String>> gaps = new HashMap<>();
@@ -17,6 +17,7 @@ final class FlowBuilder {
     FlowBuilder(Project p, Rules rules) { this.p = p; this.rules = rules; }
 
     void run() {
+        beans();
         for (Method m : p.methods.values()) for (Call c : m.calls) link(m, c);
         for (Method m : p.methods.values()) callbacks(m);
         beforeHandlers();
@@ -25,9 +26,44 @@ final class FlowBuilder {
         if (hidden > 0) p.warnings.add(hidden + " controller methods implement an interface that is not in the source, probably generated from OpenAPI, so their URLs are unknown. "
                 + "Build the project first so target/generated-sources exists, then index again.");
         flows.sort(Comparator.comparing((Flow f) -> f.kind).thenComparing(f -> f.trigger).thenComparing(f -> f.entry));
-        int n = 0; for (Flow f : flows) { f.id = ++n; trace(f); }
+        keys(); for (Flow f : flows) trace(f);
         for (Flow a : flows) for (Exit x : a.exits) if (x.kind().equals("EVENT")) for (Flow b : flows)
             if ((b.kind.equals("EVENT") || b.kind.equals("MESSAGE")) && Arrays.asList(b.trigger.split(", ")).contains(x.target())) a.triggers.add(b.id);
+    }
+
+    /**
+     * A flow's id depends only on what it is, never on its position, so saved links survive when other code is added.
+     * Parameters are left out unless two flows would otherwise be the same.
+     */
+    private void keys() {
+        Map<String, List<Flow>> same = flows.stream().collect(Collectors.groupingBy(f -> f.kind + "|" + f.trigger + "|" + f.entry.replaceAll("\\(.*", "")));
+        Set<String> seen = new HashSet<>();
+        same.forEach((k, l) -> { for (Flow f : l) {
+            f.id = Extractor.sha(l.size() == 1 ? k : f.kind + "|" + f.trigger + "|" + f.entry).substring(0, 10);
+            if (!seen.add(f.id)) throw new IllegalStateException("Two flows share the id " + f.id + ": " + f.trigger + " " + f.entry);
+        } });
+    }
+
+    private final Set<String> made = new HashSet<>();      // types built by a @Bean method or pulled in with @Import
+    private void beans() {
+        Set<String> stereo = new HashSet<>(rules.set("bean"));
+        for (boolean more = true; more; ) {                                                        // project annotations built on @Component etc.
+            more = false;
+            for (Type t : p.types.values()) if (t.kind.equals("ANNOTATION_TYPE") && t.ann(stereo) != null) more |= stereo.add(t.simple);
+        }
+        for (Type t : p.types.values()) {
+            if (!t.bean && !t.isAbstract && t.ann(stereo) != null) t.bean = true;
+            for (Ann a : t.anns) if (a.name().equals("Import")) for (String v : a.all("value")) made.add(Extractor.simple(v.replace(".class", "")));
+        }
+        for (Method m : p.methods.values()) if (m.ann(Set.of("Bean")) != null) {
+            made.add(Extractor.simple(m.returns));
+            for (String c : m.creates) made.add(p.types.get(c).simple);
+        }
+    }
+    /** True when Spring creates this class, or a subclass of it. Commented-out @Component means false. */
+    private boolean wired(Type t) {
+        return t.bean || made.contains(t.simple) || t.supers.stream().anyMatch(s -> made.contains(s) && !t.isAbstract)
+                || p.types.values().stream().anyMatch(s -> s.supers.contains(t.simple) && (s.bean || made.contains(s.simple)));
     }
 
     private void edge(String from, String to, String type, Sure s, String why, int line) {
@@ -154,7 +190,10 @@ final class FlowBuilder {
     private static String join(String a, String b) {
         String s = ("/" + a + "/" + b).replaceAll("/+", "/"); return s.length() > 1 && s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
-    private void add(String kind, String trigger, Method m) { Flow f = new Flow(); f.kind = kind; f.trigger = trigger; f.entry = m.id; flows.add(f); }
+    private void add(String kind, String trigger, Method m) {
+        if (!kind.equals("MAIN") && !wired(p.types.get(m.type))) { p.notWired.put(m.id, kind + " " + trigger); return; }
+        Flow f = new Flow(); f.kind = kind; f.trigger = trigger; f.entry = m.id; flows.add(f);
+    }
 
     private static boolean isExit(String type) { return type.indexOf('_') > 0 && !type.equals("RUNS_BEFORE") && !type.equals("CALLS_LIBRARY"); }
 
@@ -190,6 +229,7 @@ final class FlowBuilder {
     String unreachedReason(Method m) {
         Type t = p.types.get(m.type);
         if (m.init || m.ctor) return "CONSTRUCTOR";
+        if (p.notWired.containsKey(m.id)) return "NOT_WIRED";
         if (m.accessor) return "ACCESSOR";
         if (Set.of("toString", "equals", "hashCode").contains(m.name)) return "OBJECT_METHOD";
         if (m.isAbstract) return "DECLARATION";

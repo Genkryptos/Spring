@@ -32,11 +32,12 @@ public final class Main {
         if (!Files.exists(db)) fail("No index at " + db + ". Run: capmap index <repo>");
         try (Store s = new Store(db)) {
             switch (cmd) {
-                case "flows" -> { try (Statement q = s.db.createStatement(); ResultSet r = q.executeQuery("select f.id,kind,trigger,confidence,(select group_concat(distinct kind||' '||op||' '||target) from flow_exit x where x.flow_id=f.id) from flow f order by id")) {
-                    while (r.next()) System.out.printf("%3d  %-9s %-45s %-10s %s%n", r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5) == null ? "-" : r.getString(5)); } }
-                case "flow" -> { need(args, 2); if (!args.get(1).matches("\\d{1,6}")) fail("Flow id must be a number, for example: capmap flow 12"); try (Stream<Path> f = Files.list(out.resolve("flows"))) {
-                    Path p = f.filter(x -> x.getFileName().toString().startsWith(String.format("%03d-", Integer.parseInt(args.get(1))))).findFirst().orElse(null);
-                    if (p == null) fail("No flow " + args.get(1)); System.out.print(Files.readString(p)); } }
+                case "flows" -> { try (Statement q = s.db.createStatement(); ResultSet r = q.executeQuery("select f.id,kind,trigger,confidence,(select group_concat(distinct kind||' '||op||' '||target) from flow_exit x where x.flow_id=f.id) from flow f order by kind, trigger, entry_id")) {
+                    while (r.next()) System.out.printf("%s  %-9s %-45s %-10s %s%n", r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5) == null ? "-" : r.getString(5)); } }
+                case "flow" -> { need(args, 2); if (!args.get(1).matches("[0-9a-f]{4,10}")) fail("Use the id from capmap flows, at least its first 4 characters."); try (Stream<Path> f = Files.list(out.resolve("flows"))) {
+                    List<Path> hit = f.filter(x -> x.getFileName().toString().matches(".*-" + args.get(1) + "[0-9a-f]*\\.json")).toList();
+                    if (hit.isEmpty()) fail("No flow " + args.get(1)); if (hit.size() > 1) fail("More than one flow starts with " + args.get(1));
+                    System.out.print(Files.readString(hit.get(0))); } }
                 case "search" -> { need(args, 2); var hits = s.search(String.join(" ", args.subList(1, args.size()))); System.out.println(hits.isEmpty() ? "Nothing found." : String.join("\n", hits)); }
                 case "verify" -> { need(args, 2); verify(s, Path.of(args.get(1))); }
             }
@@ -69,10 +70,10 @@ public final class Main {
         Map<String, List<String>> diff;
         try (Store s = new Store(out.resolve("graph.db"))) { diff = s.save(p, fb); }
         Path dir = out.resolve("flows"); Files.createDirectories(dir);
-        try (Stream<Path> old = Files.list(dir)) { for (Path f : old.filter(x -> x.getFileName().toString().matches("\\d{3,}-.*\\.json")).toList()) Files.delete(f); }
+        try (Stream<Path> old = Files.list(dir)) { for (Path f : old.filter(x -> x.getFileName().toString().matches("(\\d{3,}-.*|.*-[0-9a-f]{10})\\.json")).toList()) Files.delete(f); }
         for (Flow f : fb.flows) {
             String slug = (f.kind + "-" + f.trigger).toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
-            Files.writeString(dir.resolve(String.format("%03d-%s.json", f.id, slug.substring(0, Math.min(60, slug.length())))), Json.write(Report.flow(f, p, fb)));
+            Files.writeString(dir.resolve(slug.substring(0, Math.min(60, slug.length())) + "-" + f.id + ".json"), Json.write(Report.flow(f, p, fb)));
         }
         String report = Report.markdown(p, fb, diff);
         Files.writeString(out.resolve("report.md"), report);

@@ -21,6 +21,7 @@ final class Extractor {
     private final Map<String, TypeElement> typeElements = new HashMap<>();
     private final Map<String, String> constants = new HashMap<>();
     private final Set<String> packages = new HashSet<>();
+    private final Set<String> alwaysThrows = new HashSet<>();           // helpers such as Asserts.fail(..)
     private final Map<String, Integer> methodNames = new HashMap<>();   // "name/argCount" seen in the project
 
     Extractor(Path repo, Rules rules) { this.repo = repo.toAbsolutePath().normalize(); this.rules = rules; }
@@ -100,7 +101,7 @@ final class Extractor {
                 .replaceAll("@\\S+ ", "")).map(x -> x.substring(x.lastIndexOf('.') + 1)).collect(Collectors.joining(","));
         return typeId((TypeElement) m.getEnclosingElement()) + "#" + m.getSimpleName() + "(" + ps + ")";
     }
-    private static String sha(String s) {
+    static String sha(String s) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(s.replaceAll("\\s+", " ").getBytes(StandardCharsets.UTF_8))).substring(0, 16);
         } catch (Exception e) { throw new IllegalStateException(e); }
@@ -175,7 +176,21 @@ final class Extractor {
             return super.visitVariable(v, x);
         }
         @Override public Void visitMethod(MethodTree m, Void x) {
-            methodNames.merge(m.getName() + "/" + m.getParameters().size(), 1, Integer::sum); return super.visitMethod(m, x);
+            methodNames.merge(m.getName() + "/" + m.getParameters().size(), 1, Integer::sum);
+            if (m.getReturnType() != null && m.getBody() != null && neverReturns(m.getBody()) && el(m) instanceof ExecutableElement e) alwaysThrows.add(methodId(e));
+            return super.visitMethod(m, x);
+        }
+        /** The body ends in a throw and has no return, so calling the method is the same as throwing. */
+        private boolean neverReturns(BlockTree b) {
+            var s = b.getStatements();
+            if (s.isEmpty() || !(s.get(s.size() - 1) instanceof ThrowTree)) return false;
+            boolean[] returns = {false};
+            new TreeScanner<Void, Void>() {
+                @Override public Void visitReturn(ReturnTree r, Void x) { returns[0] = true; return null; }
+                @Override public Void visitLambdaExpression(LambdaExpressionTree l, Void x) { return null; }
+                @Override public Void visitClass(ClassTree c, Void x) { return null; }
+            }.scan(b, null);
+            return !returns[0];
         }
         @Override public Void visitImport(ImportTree i, Void x) {
             String q = i.getQualifiedIdentifier().toString();
@@ -297,6 +312,11 @@ final class Extractor {
                 }
             }
         }
+        // Code nobody wrote by hand: @Generated classes and MyBatis Generator's criteria builders
+        for (Type t : project.types.values()) {
+            String outer = t.id.replaceAll("\\$.*", "");
+            t.generated = t.ann(Set.of("Generated")) != null || project.types.containsKey(outer + "$GeneratedCriteria");
+        }
         // @Override with no visible parent: the parent is in a library that is not on the classpath
         Set<String> overriding = new HashSet<>();
         project.impls.values().forEach(l -> l.forEach(i -> overriding.add(i.method())));
@@ -336,6 +356,7 @@ final class Extractor {
             ExpressionTree recv = sel instanceof MemberSelectTree ms ? ms.getExpression() : null;
             String name = sel instanceof MemberSelectTree ms ? ms.getIdentifier().toString() : sel.toString();
             record(i, name, recv, el(i), i.getArguments());
+            guard(i, name, recv);
             return null;
         }
         @Override public Void visitMemberReference(MemberReferenceTree r, Void x) {
@@ -529,12 +550,21 @@ final class Extractor {
             }
             return super.visitIf(i, x);
         }
+        private boolean rejects(MethodInvocationTree m) { return el(m) instanceof ExecutableElement e && e.getEnclosingElement() instanceof TypeElement && alwaysThrows.contains(methodId(e)); }
+        /** Checks written as a call: a helper that always throws, or a library guard such as Assert.notNull(x, "..."). */
+        private void guard(MethodInvocationTree i, String name, ExpressionTree recv) {
+            Method cur = stack.peek(); if (cur == null) return;
+            String text = oneLine(src(i), 160);
+            if (rejects(i)) { if (cur.signals.stream().noneMatch(g -> g.kind().equals("RULE") && g.text().endsWith("-> " + text))) cur.signals.add(new Signal("THROW", text, line(i))); }
+            else if (recv != null && rules.matchesCall("guard.calls", Extractor.simple(recv.toString()), name)) cur.signals.add(new Signal("RULE", "require " + text, line(i)));
+        }
         private String outcome(StatementTree s) {
             if (s == null) return null;
             List<StatementTree> body = new ArrayList<>(); if (s instanceof BlockTree b) body.addAll(b.getStatements()); else body.add(s);
             for (StatementTree t : body) {
                 if (t instanceof ThrowTree th) return "throw " + oneLine(src(th.getExpression()).replaceFirst("^new ", ""), 160);
-                if (t instanceof ExpressionStatementTree e && e.getExpression() instanceof MethodInvocationTree m && m.getMethodSelect().toString().matches(".*\\.reject(Value)?"))
+                if (t instanceof ExpressionStatementTree e && e.getExpression() instanceof MethodInvocationTree m
+                        && (m.getMethodSelect().toString().matches(".*\\.reject(Value)?") || rejects(m)))
                     return oneLine(src(e.getExpression()), 160);
             }
             StatementTree last = body.isEmpty() ? null : body.get(body.size() - 1);

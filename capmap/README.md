@@ -18,7 +18,7 @@ mvn package
 ```
 java -jar target/capmap.jar index /path/to/repo --classpath "/tmp/libs/*"
 java -jar target/capmap.jar flows
-java -jar target/capmap.jar flow 12
+java -jar target/capmap.jar flow 7f50305a53
 java -jar target/capmap.jar search transfer limit
 ```
 
@@ -44,6 +44,18 @@ Results go to `capmap-out/`:
    ```
 
    Any `MISSED` line is an endpoint capmap did not find.
+
+## Flow ids
+
+An id such as `7f50305a53` comes from the flow's kind, trigger and entry method, so it stays the same when other code is added, moved within a file, or given a new parameter. It changes if the trigger, class or method is renamed.
+
+## Entry points Spring never starts
+
+A method with `@Scheduled`, `@GetMapping` and so on is a flow only if Spring creates its class: through an annotation such as `@Component`, a project annotation built on one, a `@Bean` method, or `@Import`. Others are listed in `report.md`, so switched-off code is not mistaken for a working feature.
+
+## Business rules
+
+`rules` in each flow file holds the checks that reject something: `if` conditions that throw or return, validation annotations, library guards such as `Assert.notNull` (`guard.calls` in the rules file), and calls to your own helpers that always throw, such as `Checks.fail("...")`. Generated code is left out.
 
 ## Confidence
 
