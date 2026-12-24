@@ -8,7 +8,7 @@ OUT=$(mktemp -d)
 $CAPMAP index src/test/sample --out "$OUT/a" > /dev/null
 { $CAPMAP flows --out "$OUT/a"; sed -n '/never starts/,/^## Not in/p' "$OUT/a/report.md"; grep -hE '"(trigger|method|via|text)":' "$OUT"/a/flows/*.json; } > "$OUT/actual.txt"
 if [ "$1" = "--accept" ]; then cp "$OUT/actual.txt" src/test/expected.txt; echo "Expected result updated"; exit 0; fi
-diff -u src/test/expected.txt "$OUT/actual.txt" && echo "PASS: all sample flows and rules match"
+if diff -u src/test/expected.txt "$OUT/actual.txt"; then echo "PASS: all sample flows and rules match"; else echo "FAIL: sample flows or rules changed"; exit 1; fi
 
 # Add an endpoint that sorts first, add a parameter to a handler and push code down the file
 cp -r src/test/sample "$OUT/changed"
