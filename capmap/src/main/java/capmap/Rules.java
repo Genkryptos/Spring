@@ -12,12 +12,19 @@ final class Rules {
         Rules r = new Rules();
         try (InputStream in = custom != null ? Files.newInputStream(custom)
                 : Rules.class.getResourceAsStream("/spring.properties")) { r.p.load(in); }
+        // An older or partial rules file must not switch secret masking off without anyone noticing
+        Properties standard = new Properties();
+        try (InputStream in = Rules.class.getResourceAsStream("/spring.properties")) { standard.load(in); }
+        for (String k : standard.stringPropertyNames()) if (k.startsWith("secret.")) r.p.putIfAbsent(k, standard.getProperty(k));
         return r;
     }
     Set<String> set(String key) {
         Set<String> s = new LinkedHashSet<>();
         for (String v : p.getProperty(key, "").split(",")) if (!v.isBlank()) s.add(v.trim());
         return s;
+    }
+    List<String> startingWith(String prefix) {
+        return p.stringPropertyNames().stream().filter(k -> k.startsWith(prefix)).sorted().map(p::getProperty).filter(v -> !v.isBlank()).toList();
     }
     boolean matchesCall(String key, String type, String method) {
         for (String rule : set(key)) {

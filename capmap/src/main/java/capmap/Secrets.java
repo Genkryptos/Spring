@@ -1,0 +1,130 @@
+package capmap;
+
+import java.util.*;
+import java.util.regex.*;
+
+/**
+ * Replaces secret values in Java source before it is parsed, so nothing built from it (flows, report, search index,
+ * hashes) can contain them. Line numbers do not change. The names and shapes to look for are in the rules file.
+ */
+final class Secrets {
+    static final String MASK = "[MASKED]";
+    private static final String ID = "([A-Za-z_$][\\w$]*)";
+    // Code just before a literal
+    private static final Pattern ASSIGN = Pattern.compile(ID + "\\s*(?:\\[\\s*]\\s*)?(?:=|==|!=|\\+=)\\s*(?:new\\s+\\w+\\s*\\[\\s*]\\s*)?(\\{\\s*)?$");
+    private static final Pattern IN_EXPRESSION = Pattern.compile(ID + "\\s*=(?!=)(?:[^;{}()=]|\\([^()]*\\)|[=!]=)*[?:+]\\s*$");       // x = cond ? "a" : "b"
+    private static final Pattern OR_ELSE = Pattern.compile(ID + "\\s*=(?!=)[^;{}]*\\.\\s*orElse\\s*\\(\\s*$");
+    private static final Pattern CONSTANT_PAIR = Pattern.compile("\\b(?:put|putIfAbsent|set|setProperty|getProperty|getOrDefault|add|of|entry|with)\\s*\\(\\s*[\\w$.]*?" + ID + "\\s*,\\s*$");
+    private static final Pattern CALL = Pattern.compile(ID + "\\s*\\(\\s*$");
+    private static final Pattern ON = Pattern.compile(ID + "\\s*(?:\\(\\s*\\))?\\s*\\.\\s*(?:equals|equalsIgnoreCase|contentEquals|compareTo|matches|encode|orElse)\\s*\\(\\s*$");
+    private static final Pattern EQUALS_SECOND = Pattern.compile("\\bequals\\s*\\(\\s*[\\w.$]*?" + ID + "\\s*(?:\\(\\s*\\))?\\s*,\\s*$");
+    private static final Pattern EQUALS_FIRST = Pattern.compile("\\bequals\\s*\\(\\s*$");
+    private static final Pattern PAIR = Pattern.compile("\"([\\w.\\-]+)\"\\s*,\\s*$");
+    private static final Pattern ENCLOSING = Pattern.compile("([\\w$.]+)\\s*\\(([^(){}]*)$");
+    // Code just after a literal
+    private static final Pattern THEN_EQUALS = Pattern.compile("^\\s*\\.\\s*(?:equals|equalsIgnoreCase|contentEquals)\\s*\\(\\s*[\\w.$]*?" + ID + "\\s*(?:\\(\\s*\\))?\\s*\\)");
+    private static final Pattern THEN_ARG = Pattern.compile("^\\s*,\\s*[\\w.$]*?" + ID + "\\s*(?:\\(\\s*\\))?\\s*\\)");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]*):([^}]+)}");
+
+    private final Set<String> names, harmless, calls; private final List<Pattern> values = new ArrayList<>();
+    private final Pattern inText, inComment, inJson;
+    int count;
+
+    Secrets(Rules rules) {
+        names = lower(rules.set("secret.names")); harmless = lower(rules.set("secret.harmless")); calls = rules.set("secret.calls");
+        for (String v : rules.startingWith("secret.value.")) values.add(Pattern.compile(v));
+        String any = "(?:" + String.join("|", names.stream().map(n -> String.join("[_.-]?", n.split(""))).toList()) + ")";
+        String value = "('[^']+'|[^\\s&;,\"'\\\\)?:#$%{<\\[][^\\s&;,\"'\\\\)]*)";
+        inText = Pattern.compile("(?i)([\\w.\\-]*" + any + "[\\w.\\-]*)(=(?:\\\\?\")?)" + value);
+        inComment = Pattern.compile("(?i)([\\w.\\-]*" + any + "[\\w.\\-]*)(\\s*[:=]\\s*\"?)" + value);
+        inJson = Pattern.compile("(?i)(\\\\?\"[\\w.\\-]*" + any + "[\\w.\\-]*\\\\?\"\\s*:\\s*\\\\?\")([^\"\\\\]+)");
+    }
+    private static Set<String> lower(Set<String> s) { Set<String> o = new LinkedHashSet<>(); for (String x : s) o.add(plain(x)); return o; }
+    private static String plain(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""); }
+
+    /** True for names such as dbPassword or API_KEY_PROD, false for TOKEN_HEADER or password.reset.topic. */
+    private boolean secret(String name) {
+        String n = plain(name);
+        return names.stream().anyMatch(n::contains) && harmless.stream().noneMatch(n::endsWith);
+    }
+    private boolean endsSecret(String name) { String n = plain(name); return names.stream().anyMatch(n::endsWith); }
+
+    String mask(String s) {
+        StringBuilder out = new StringBuilder(s.length()), seen = new StringBuilder();   // seen = the code so far, without comments
+        int i = 0, lastEnd = -1; boolean lastInArray = false;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (s.startsWith("//", i) || s.startsWith("/*", i)) {
+                boolean block = s.charAt(i + 1) == '*';
+                int e = block ? s.indexOf("*/", i + 2) : s.indexOf('\n', i); e = e < 0 ? s.length() : block ? e + 2 : e;
+                out.append(shapes(replace(inComment, s.substring(i, e)))); seen.append(' '); i = e;
+            } else if (c == '\'') {
+                int e = close(s, i + 1, "'"); out.append(s, i, e); seen.append(s, i, e); i = e;
+            } else if (c == '"') {
+                String q = s.startsWith("\"\"\"", i) ? "\"\"\"" : "\""; int e = close(s, i + q.length(), q);
+                String lit = s.substring(i, e), body = e - i >= 2 * q.length() ? lit.substring(q.length(), lit.length() - q.length()) : "";
+                String before = seen.substring(Math.max(0, seen.length() - 400)), after = s.substring(e, Math.min(s.length(), e + 200));
+                String gap = lastEnd < 0 ? null : seen.substring(lastEnd);
+                boolean joined = gap != null && (gap.matches("\\s*\\+\\s*") || lastInArray && gap.matches("\\s*,\\s*"));
+                boolean[] array = {joined && lastInArray};
+                boolean hide = hideable(body) && (joined || isSecret(body, before, after, array));
+                seen.append(lit);
+                if (hide) {
+                    out.append(q).append(q.length() == 3 ? "\n" : "").append(MASK);
+                    if (q.length() == 3) out.append("\n".repeat(Math.max(0, (int) body.chars().filter(x -> x == '\n').count() - 1)));   // keep later line numbers right
+                    out.append(q); count++; lastEnd = seen.length(); lastInArray = array[0];
+                } else { out.append(q).append(shapes(replace(inJson, replace(inText, placeholders(body))))).append(e - i >= 2 * q.length() ? q : ""); lastEnd = -1; }
+                i = e;
+            } else { out.append(c); seen.append(c); i++; }
+        }
+        return out.toString();
+    }
+    private static int close(String s, int from, String quote) {
+        for (int i = from; i < s.length(); i++) {
+            if (s.charAt(i) == '\\') { i++; continue; }
+            if (s.startsWith(quote, i)) return i + quote.length();
+            if (quote.length() == 1 && s.charAt(i) == '\n') return i;
+        }
+        return s.length();
+    }
+    /** An empty string or a bare ${placeholder} gives nothing away. */
+    private static boolean hideable(String v) { return v.matches("(?s).*[A-Za-z0-9].*") && !v.matches("\\$\\{[^:}]*}|#\\{[^'}]*}"); }
+
+    private boolean isSecret(String v, String before, String after, boolean[] array) {
+        Matcher m = ASSIGN.matcher(before);
+        if (m.find()) { array[0] = m.group(2) != null; return secret(m.group(1)) && !namesItself(m.group(1), v); }
+        if ((m = IN_EXPRESSION.matcher(before)).find() && secret(m.group(1))) return true;
+        if ((m = OR_ELSE.matcher(before)).find() && secret(m.group(1)) || (m = CONSTANT_PAIR.matcher(before)).find() && secret(m.group(1))) return true;
+        if ((m = ON.matcher(before)).find()) return secret(m.group(1));
+        if ((m = EQUALS_SECOND.matcher(before)).find()) return secret(m.group(1));
+        if (EQUALS_FIRST.matcher(before).find()) return (m = THEN_ARG.matcher(after)).find() && secret(m.group(1));
+        if ((m = CALL.matcher(before)).find() && endsSecret(m.group(1))) return !namesItself(m.group(1), v);
+        if ((m = THEN_EQUALS.matcher(after)).find() && secret(m.group(1))) return true;
+        Matcher call = ENCLOSING.matcher(before);
+        if (!call.find()) return false;
+        String name = call.group(1).substring(call.group(1).lastIndexOf('.') + 1);
+        if (calls.contains(name) && call.group(2).contains(",")) return true;                             // getConnection(url, "user", "pass")
+        boolean list = call.group(1).matches("(?:.*\\.)?(?:List|Set|Arrays|Stream)\\.\\w+"), error = name.matches("reject.*|.*Error|.*Exception");
+        return !list && !error && (m = PAIR.matcher(before)).find() && secret(m.group(1));                // put("password", "x")
+    }
+    /** PASSWORD = "password" is a field name, not a password. */
+    private static boolean namesItself(String id, String v) { return id.equals(id.toUpperCase(Locale.ROOT)) && plain(id).equals(plain(v)); }
+
+    private String placeholders(String v) {
+        return PLACEHOLDER.matcher(v).replaceAll(r -> {
+            if (!secret(r.group(1)) || !hideable(r.group(2))) return Matcher.quoteReplacement(r.group());
+            count++; return Matcher.quoteReplacement("${" + r.group(1) + ":" + MASK + "}"); });
+    }
+    /** Keeps everything up to the value, which is always the last group. */
+    private String replace(Pattern p, String v) {
+        return p.matcher(v).replaceAll(r -> {
+            String name = r.group(1).replaceAll("[\\s\":\\\\]+$", "");
+            if (!secret(name) || r.group(r.groupCount()).startsWith(MASK)) return Matcher.quoteReplacement(r.group());
+            count++; return Matcher.quoteReplacement(r.group().substring(0, r.start(r.groupCount()) - r.start()) + MASK); });
+    }
+    private String shapes(String v) {
+        for (Pattern p : values) v = p.matcher(v).replaceAll(r -> {
+            count++; return Matcher.quoteReplacement(MASK + "\n".repeat((int) r.group().chars().filter(x -> x == '\n').count())); });
+        return v;
+    }
+}

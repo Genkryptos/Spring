@@ -47,6 +47,8 @@ final class Model {
         for (Ann a : anns) if (names.contains(a.name)) return a;
         return null;
     }
+    /** A field with validation annotations. They live outside any method, so the field is what evidence points at. */
+    record Field(String id, String type, String name, String file, int start, int end, String hash, String source) {}
     record Impl(String type, String method) {}
 
     static final class Project {
@@ -59,7 +61,8 @@ final class Model {
         /** Methods that carry an entry annotation but whose class Spring never creates */
         final Map<String, String> notWired = new TreeMap<>();
         final Set<String> warnings = new TreeSet<>();
-        int files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
+        final Map<String, Field> fields = new TreeMap<>();
+        int secrets, files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
         final List<String> unresolved = new ArrayList<>();
     }
     /** core = on the main path, not only reached through an optional binder or a library callback */

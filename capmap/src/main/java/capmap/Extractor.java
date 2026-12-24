@@ -42,7 +42,7 @@ final class Extractor {
             if (d.getKind() == Diagnostic.Kind.ERROR && "compiler.err.doesnt.exist".equals(d.getCode()) && d.getSource() != null
                     && Path.of(d.getSource().toUri()).startsWith(repo) && !d.getMessage(Locale.ENGLISH).contains("lombok"))
                 missing.add(d.getMessage(Locale.ENGLISH).lines().findFirst().orElse(""));
-        }, opts, null, fm.getJavaFileObjectsFromPaths(files));
+        }, opts, null, masked(files));
         List<CompilationUnitTree> units = new ArrayList<>();
         for (CompilationUnitTree u : task.parse()) units.add(u);
         task.analyze();
@@ -57,6 +57,17 @@ final class Extractor {
                 + "cannot be confirmed. Pass --classpath (see README).");
         scanOtherFiles();
         return project;
+    }
+
+    /** The compiler only ever sees source with the secrets already taken out. */
+    private List<JavaFileObject> masked(List<Path> files) throws IOException {
+        Secrets secrets = new Secrets(rules); List<JavaFileObject> out = new ArrayList<>();
+        for (Path f : files) {
+            String text = secrets.mask(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
+            out.add(new SimpleJavaFileObject(f.toUri(), JavaFileObject.Kind.SOURCE) { @Override public CharSequence getCharContent(boolean ignore) { return text; } });
+        }
+        project.secrets = secrets.count;
+        return out;
     }
 
     private List<Path> sources() throws IOException {
@@ -232,8 +243,11 @@ final class Extractor {
                 for (Tree m : c.getMembers()) {
                     if (m instanceof VariableTree v) {
                         for (Ann a : anns(v.getModifiers())) if (Set.of("NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Pattern", "Email", "Positive",
-                                "PositiveOrZero", "Negative", "Digits", "Past", "PastOrPresent", "Future", "FutureOrPresent", "DecimalMin", "DecimalMax").contains(a.name()))
+                                "PositiveOrZero", "Negative", "Digits", "Past", "PastOrPresent", "Future", "FutureOrPresent", "DecimalMin", "DecimalMax").contains(a.name())) {
+                            String fid = t.id + "#" + v.getName(), source = src(v);
+                            project.fields.put(fid, new Field(fid, t.id, v.getName().toString(), file, line(v), endLine(v), sha(source), source));
                             t.constraints.add(new Signal("VALIDATION", v.getName() + " " + a.name() + (a.args().isEmpty() ? "" : " " + a.args()), line(v)));
+                        }
                     }
                     if (((m instanceof VariableTree v && v.getInitializer() != null) || m instanceof BlockTree) && init == null) {
                         init = new Method(); init.id = t.id + "#<init-fields>()"; init.type = t.id; init.name = "<init-fields>"; init.file = file;
@@ -263,7 +277,7 @@ final class Extractor {
                     for (Ann a : anns(p.getModifiers())) if (a.name().equals("Valid") || a.name().equals("Validated")) r.validParams.add(t);
                 }
                 Ann sec = r.ann(Set.of("PreAuthorize", "Secured", "RolesAllowed"));
-                if (sec != null) r.signals.add(new Signal("SECURITY", sec.name() + " " + sec.args(), r.start));
+                if (sec != null) r.signals.add(new Signal("SECURITY", sec.name() + " " + sec.args(), m.getModifiers().getAnnotations().stream().filter(a -> simple(a.getAnnotationType().toString()).equals(sec.name())).findFirst().map(this::line).orElse(r.start)));
                 project.methods.put(r.id, r);
             }
             return super.visitMethod(m, x);

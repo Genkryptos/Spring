@@ -6,26 +6,35 @@ import java.sql.*;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** SQLite persistence. The code tables are rebuilt on every index run; capability tables are left alone. */
+/** SQLite persistence. The code tables are rebuilt on every index run; capabilities stay and are checked again. */
 final class Store implements AutoCloseable {
-    final Connection db;
+    private static final int VERSION = 2;       // 2: masked source, evidence. Raise it when a table changes
+    final Connection db; final boolean outdated;
     Store(Path file) throws Exception {
         if (file.toAbsolutePath().getParent() != null) Files.createDirectories(file.toAbsolutePath().getParent());
         db = DriverManager.getConnection("jdbc:sqlite:" + file);
-        create();
+        boolean isNew;
+        try (Statement s = db.createStatement()) {
+            try (ResultSet r = s.executeQuery("select count(*) from sqlite_master")) { isNew = r.getInt(1) == 0; }
+            try (ResultSet r = s.executeQuery("pragma user_version")) { outdated = !isNew && r.getInt(1) < VERSION; }
+            if (isNew) s.execute("pragma user_version=" + VERSION);
+        }
+        if (isNew) create();
     }
     private void create() throws SQLException {
         try (Statement s = db.createStatement()) {
             for (String q : """
-                create table if not exists code_index(id text primary key, kind text, name text, type text, file text, line_start int, line_end int, hash text, annotations text, reached text, flow_count int);
+                create table if not exists code_index(id text primary key, kind text, name text, type text, file text, line_start int, line_end int, hash text, annotations text, reached text, flow_count int, source text);
                 create table if not exists code_edge(from_id text, to_id text, type text, confidence text, reason text, line int);
                 create table if not exists signal(method_id text, kind text, text text, line int);
                 create table if not exists flow(id text primary key, kind text, trigger text, entry_id text, confidence text);
                 create table if not exists flow_step(flow_id text, method_id text, depth int, confidence text, via text);
                 create table if not exists flow_exit(flow_id text, kind text, op text, target text, method_id text, line int, confidence text);
+                create table if not exists flow_field(flow_id text, field_id text);
                 create table if not exists flow_link(from_flow text, to_flow text);
-                create table if not exists capability(id integer primary key, name text, description text, actor text, trigger_type text, rules_json text, effects_json text);
-                create table if not exists capability_code(capability_id int, code_id text, role text);
+                create table if not exists capability(id text primary key, name text, description text, actor text, trigger_type text, rules_json text, effects_json text, status text);
+                create table if not exists capability_flow(capability_id text, flow_id text);
+                create table if not exists capability_code(capability_id text, item text, code_id text, line int, quote text, hash text, status text, reason text);
                 create index if not exists edge_from on code_edge(from_id);
                 create index if not exists edge_to on code_edge(to_id);
                 create index if not exists step_flow on flow_step(flow_id);
@@ -43,17 +52,19 @@ final class Store implements AutoCloseable {
         Map<String, String> old = new HashMap<>();
         try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("select id,hash from code_index where kind='METHOD'")) { while (r.next()) old.put(r.getString(1), r.getString(2)); }
         db.setAutoCommit(false);
-        try (Statement s = db.createStatement()) { for (String t : List.of("code_index", "code_edge", "signal", "flow", "flow_step", "flow_exit", "flow_link", "code_fts")) s.execute("drop table if exists " + t); }
+        if (outdated) try (Statement s = db.createStatement()) { for (String t : List.of("capability", "capability_code")) s.execute("drop table if exists " + t); }   // never used before version 2
+        try (Statement s = db.createStatement()) { for (String t : List.of("flow_field", "code_index", "code_edge", "signal", "flow", "flow_step", "flow_exit", "flow_link", "code_fts")) s.execute("drop table if exists " + t); }
         create();                                             // drop, not delete: an older index may have other columns
-        List<Object[]> code = new ArrayList<>(), sig = new ArrayList<>(), fts = new ArrayList<>(), edges = new ArrayList<>(), flows = new ArrayList<>(), steps = new ArrayList<>(), exits = new ArrayList<>(), links = new ArrayList<>();
+        List<Object[]> code = new ArrayList<>(), sig = new ArrayList<>(), fts = new ArrayList<>(), edges = new ArrayList<>(), flows = new ArrayList<>(), steps = new ArrayList<>(), exits = new ArrayList<>(), fields = new ArrayList<>(), links = new ArrayList<>();
         for (Type t : p.types.values()) {
-            code.add(new Object[]{t.id, t.kind, t.simple, null, t.file, t.start, t.end, t.hash, names(t.anns), null, null});
+            code.add(new Object[]{t.id, t.kind, t.simple, null, t.file, t.start, t.end, t.hash, names(t.anns), null, null, null});
             for (Signal s : t.constraints) sig.add(new Object[]{t.id, s.kind(), s.text(), s.line()});
         }
+        for (Field d : p.fields.values()) code.add(new Object[]{d.id(), "FIELD", d.name(), d.type(), d.file(), d.start(), d.end(), d.hash(), null, null, null, d.source()});
         Map<String, List<String>> diff = new TreeMap<>(Map.of("added", new ArrayList<>(), "changed", new ArrayList<>(), "removed", new ArrayList<>()));
         for (Method m : p.methods.values()) {
             int n = fb.usedBy.getOrDefault(m.id, Set.of()).size();
-            code.add(new Object[]{m.id, "METHOD", m.name, m.type, m.file, m.start, m.end, m.hash, names(m.anns), n > 0 ? "FLOW" : fb.unreachedReason(m), n});
+            code.add(new Object[]{m.id, "METHOD", m.name, m.type, m.file, m.start, m.end, m.hash, names(m.anns), n > 0 ? "FLOW" : fb.unreachedReason(m), n, m.source});
             for (Signal s : m.signals) sig.add(new Object[]{m.id, s.kind(), s.text(), s.line()});
             if (!p.types.get(m.type).generated) fts.add(new Object[]{m.id, words(m.label() + " " + m.signals.stream().map(Signal::text).collect(Collectors.joining(" ")) + " " + m.source)});
             String h = old.remove(m.id); if (h == null) diff.get("added").add(m.id); else if (!h.equals(m.hash)) diff.get("changed").add(m.id);
@@ -65,12 +76,16 @@ final class Store implements AutoCloseable {
             flows.add(new Object[]{f.id, f.kind, f.trigger, f.entry, f.sure.name()});
             for (Step s : f.steps) steps.add(new Object[]{f.id, s.method(), s.depth(), s.sure().name(), s.via()});
             for (Exit x : f.exits) exits.add(new Object[]{f.id, x.kind(), x.op(), x.target(), x.method(), x.line(), x.sure().name()});
+            Set<String> checked = new TreeSet<>();
+            for (Step s : f.steps) for (String v : p.methods.get(s.method()).validParams) for (Type t : Report.withParents(p, v)) for (Signal g : t.constraints) checked.add(t.id + "#" + g.text().split(" ")[0]);
+            for (String d : checked) fields.add(new Object[]{f.id, d});
             for (String t : f.triggers) links.add(new Object[]{f.id, t});
         }
-        batch("insert into code_index values(?,?,?,?,?,?,?,?,?,?,?)", code); batch("insert into signal values(?,?,?,?)", sig); batch("insert into code_fts values(?,?)", fts);
+        batch("insert into code_index values(?,?,?,?,?,?,?,?,?,?,?,?)", code); batch("insert into signal values(?,?,?,?)", sig); batch("insert into code_fts values(?,?)", fts);
         batch("insert into code_edge values(?,?,?,?,?,?)", edges); batch("insert into flow values(?,?,?,?,?)", flows); batch("insert into flow_step values(?,?,?,?,?)", steps);
-        batch("insert into flow_exit values(?,?,?,?,?,?,?)", exits); batch("insert into flow_link values(?,?)", links);
+        batch("insert into flow_exit values(?,?,?,?,?,?,?)", exits); batch("insert into flow_field values(?,?)", fields); batch("insert into flow_link values(?,?)", links);
         db.commit(); db.setAutoCommit(true);
+        try (Statement s = db.createStatement()) { s.execute("pragma user_version=" + VERSION); s.execute("vacuum"); }   // vacuum: freed pages would keep source from before masking, or from older secret rules
         return diff;
     }
     private static String names(List<Ann> a) { return a.stream().map(Ann::name).collect(Collectors.joining(",")); }

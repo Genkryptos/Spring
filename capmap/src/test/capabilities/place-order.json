@@ -1,0 +1,27 @@
+{
+  "id": "place-order",
+  "name": "Place an order",
+  "description": "A customer places an order. The price is worked out, the bank account is charged, the order is stored and announced, and a shipment is created.",
+  "actor": "Unknown",
+  "flows": ["15b39f2853", "2bd9798622"],
+  "rules": [
+    {
+      "text": "The amount must be greater than zero.",
+      "evidence": [{ "code": "shop.Order#amount", "line": 6, "quote": "@Positive long amount;", "hash": "aadfc4fdf377b3d7" }]
+    },
+    {
+      "text": "An order above the customer's limit is refused.",
+      "evidence": [{ "code": "shop.OrderService#place(Order)", "line": 17, "quote": "if (order.getCustomer().overLimit(order.getAmount())) {", "hash": "3583b2c38de0076b" }]
+    }
+  ],
+  "effects": [
+    {
+      "text": "The order is stored.",
+      "evidence": [{ "code": "shop.OrderService#place(Order)", "line": 24, "quote": "repo.save(copy);", "hash": "3583b2c38de0076b" }]
+    },
+    {
+      "text": "The customer's bank account is debited.",
+      "evidence": [{ "code": "shop.CardGateway#charge(Order)", "line": 7, "quote": "public void charge(Order o) { bank.debit(o.getAmount()); }", "hash": "d9fe9f6ca93954bf" }]
+    }
+  ]
+}

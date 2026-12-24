@@ -27,28 +27,53 @@ final class Json {
         b.append('"');
     }
 
+    // Strict: capability files are written by an assistant, so a cut-off or malformed file must be an error with a position
     private final String s; private int i;
     private Json(String s) { this.s = s; }
-    static Object read(String s) { return new Json(s).value(); }
-    private char next() { while (Character.isWhitespace(s.charAt(i))) i++; return s.charAt(i); }
-    private Object value() {
-        char c = next();
-        if (c == '{') { Map<String, Object> m = new LinkedHashMap<>(); i++; if (next() == '}') { i++; return m; }
-            do { next(); String k = string(); next(); i++; m.put(k, value()); } while (sep()); return m; }
-        if (c == '[') { List<Object> l = new ArrayList<>(); i++; if (next() == ']') { i++; return l; } do l.add(value()); while (sep()); return l; }
-        if (c == '"') return string();
-        int a = i; while (i < s.length() && ",]} \n\r\t".indexOf(s.charAt(i)) < 0) i++;
-        String w = s.substring(a, i); return w.equals("null") ? null : w;
+    static Object read(String s) {
+        Json j = new Json(s.startsWith("\uFEFF") ? s.substring(1) : s); Object o = j.value(0);
+        j.space(); if (j.i < j.s.length()) throw j.error("unexpected text after the end");
+        return o;
     }
-    private boolean sep() { char c = next(); i++; return c == ','; }
+    private IllegalArgumentException error(String m) {
+        String before = s.substring(0, Math.min(i, s.length()));
+        return new IllegalArgumentException(m + " at line " + (before.chars().filter(c -> c == '\n').count() + 1) + ", column " + (before.length() - before.lastIndexOf('\n')));
+    }
+    private void space() { while (i < s.length() && " \t\r\n".indexOf(s.charAt(i)) >= 0) i++; }
+    private char next() { space(); if (i >= s.length()) throw error("the file ends too early"); return s.charAt(i); }
+    private void expect(char c) { if (next() != c) throw error("expected " + c); i++; }
+    private Object value(int depth) {
+        if (depth > 200) throw error("nested too deeply");
+        char c = next();
+        if (c == '{') {
+            Map<String, Object> m = new LinkedHashMap<>(); i++; if (next() == '}') { i++; return m; }
+            do { if (next() != '"') throw error("expected a key in quotes"); String k = string(); expect(':'); Object v = value(depth + 1);
+                if (m.containsKey(k)) throw error("the key \"" + k + "\" is used twice"); m.put(k, v); } while (more('}'));
+            return m;
+        }
+        if (c == '[') { List<Object> l = new ArrayList<>(); i++; if (next() == ']') { i++; return l; } do l.add(value(depth + 1)); while (more(']')); return l; }
+        if (c == '"') return string();
+        int a = i; while (i < s.length() && ",]}: \n\r\t\"".indexOf(s.charAt(i)) < 0) i++;
+        String w = s.substring(a, i);
+        switch (w) { case "null": return null; case "true": return true; case "false": return false; default: }
+        if (w.matches("-?(0|[1-9]\\d{0,17})")) return Long.valueOf(w);
+        if (w.matches("-?(0|[1-9]\\d*)(\\.\\d+)?([eE][+-]?\\d+)?")) return Double.valueOf(w);
+        i = a; throw error("expected a value");
+    }
+    private boolean more(char end) { char c = next(); if (c != ',' && c != end) throw error("expected , or " + end); i++; return c == ','; }
     private String string() {
         StringBuilder b = new StringBuilder(); i++;
-        for (char c; (c = s.charAt(i++)) != '"'; ) {
+        while (true) {
+            if (i >= s.length()) throw error("the file ends inside a string");
+            char c = s.charAt(i++);
+            if (c == '"') return b.toString();
+            if (c < 32) { i--; throw error("line breaks and tabs inside a string must be written as \\n and \\t"); }
             if (c != '\\') { b.append(c); continue; }
-            c = s.charAt(i++);
+            c = i < s.length() ? s.charAt(i++) : ' ';
             switch (c) { case 'n' -> b.append('\n'); case 't' -> b.append('\t'); case 'r' -> b.append('\r'); case 'b' -> b.append('\b'); case 'f' -> b.append('\f');
-                case 'u' -> { b.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; } default -> b.append(c); }
+                case '"', '\\', '/' -> b.append(c);
+                case 'u' -> { if (i + 4 > s.length() || !s.substring(i, i + 4).matches("[0-9a-fA-F]{4}")) throw error("bad \\u escape"); b.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
+                default -> throw error("bad escape \\" + c); }
         }
-        return b.toString();
     }
 }

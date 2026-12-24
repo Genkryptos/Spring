@@ -27,7 +27,7 @@ final class FlowBuilder {
                 + "Build the project first so target/generated-sources exists, then index again.");
         flows.sort(Comparator.comparing((Flow f) -> f.kind).thenComparing(f -> f.trigger).thenComparing(f -> f.entry));
         keys(); for (Flow f : flows) trace(f);
-        for (Flow a : flows) for (Exit x : a.exits) if (x.kind().equals("EVENT")) for (Flow b : flows)
+        for (Flow a : flows) for (Exit x : a.exits) if (x.kind().equals("EVENT") && !String.valueOf(x.target()).contains(Secrets.MASK)) for (Flow b : flows)
             if ((b.kind.equals("EVENT") || b.kind.equals("MESSAGE")) && Arrays.asList(b.trigger.split(", ")).contains(x.target())) a.triggers.add(b.id);
     }
 

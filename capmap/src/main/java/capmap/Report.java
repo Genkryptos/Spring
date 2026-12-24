@@ -13,22 +13,31 @@ final class Report {
         for (Step s : f.steps) {
             Method m = p.methods.get(s.method());
             if (p.types.get(m.type).generated) continue;
-            for (Signal g : m.signals) rules.add(map("kind", g.kind(), "text", g.text(), "evidence", m.file + ":" + g.line(), "confidence", s.sure()));
-            for (String v : m.validParams) if (seen.add(v)) for (Type t : withParents(p, v)) for (Signal g : t.constraints)
-                rules.add(map("kind", g.kind(), "text", t.simple + "." + g.text(), "evidence", t.file + ":" + g.line(), "confidence", s.sure()));
+            for (Signal g : m.signals) rules.add(map("kind", g.kind(), "text", g.text(), "evidence", evidence(m.id, m.file, g.line(), m.source, m.start, m.hash), "confidence", s.sure()));
+            for (String v : m.validParams) if (seen.add(v)) for (Type t : withParents(p, v)) for (Signal g : t.constraints) {
+                Field d = p.fields.get(t.id + "#" + g.text().split(" ")[0]);
+                rules.add(map("kind", g.kind(), "text", t.simple + "." + g.text(), "evidence", evidence(d.id(), d.file(), g.line(), d.source(), d.start(), d.hash()), "confidence", s.sure()));
+            }
             if (m.accessor || m.init || m.ctor && m.signals.isEmpty()) continue;
-            Map<String, Object> x = map("method", m.label(), "depth", s.depth(), "file", m.file + ":" + m.start + "-" + m.end, "confidence", s.sure(), "via", s.via(),
+            Map<String, Object> x = map("method", m.label(), "code", m.id, "hash", m.hash, "depth", s.depth(), "file", m.file + ":" + m.start + "-" + m.end, "confidence", s.sure(), "via", s.via(),
                     "used_by_flows", fb.usedBy.get(m.id).size());
             x.put("source", m.source); steps.add(x);
         }
         o.put("rules", rules);
-        o.put("exits", f.exits.stream().map(x -> map("kind", x.kind(), "op", x.op(), "target", x.target(), "evidence", p.methods.get(x.method()).file + ":" + x.line(), "confidence", x.sure())).toList());
+        o.put("exits", f.exits.stream().map(x -> { Method m = p.methods.get(x.method());
+            return map("kind", x.kind(), "op", x.op(), "target", x.target(), "evidence", evidence(m.id, m.file, x.line(), m.source, m.start, m.hash), "confidence", x.sure()); }).toList());
         if (!f.triggers.isEmpty()) o.put("triggers_flows", f.triggers);
         if (!f.gaps.isEmpty()) o.put("gaps", f.gaps);
         o.put("steps", steps);
         return o;
     }
-    private static List<Type> withParents(Project p, String simple) {
+    /** Everything capmap save asks for, so the assistant copies evidence instead of writing it. No quote = this cannot be used as evidence. */
+    private static Map<String, Object> evidence(String code, String file, int line, String source, int start, String hash) {
+        Map<String, Object> e = map("code", code, "file", file, "line", line); String q = Capabilities.quote(source, start, line);
+        if (q != null && !hash.isEmpty()) { e.put("quote", q); e.put("hash", hash); }
+        return e;
+    }
+    static List<Type> withParents(Project p, String simple) {
         List<Type> l = new ArrayList<>();
         for (Type t : p.types.values()) if (t.simple.equals(simple)) { l.add(t); for (Type s : p.types.values()) if (t.supers.contains(s.simple)) l.add(s); }
         return l;
@@ -46,13 +55,15 @@ final class Report {
         b.append("Not in any flow: "); b.append(fb.unreached().entrySet().stream().map(e -> e.getValue().size() + " " + e.getKey().toLowerCase().replace('_', ' ')).collect(Collectors.joining(", "))).append('\n');
         b.append(String.format("Since last run: %d added, %d changed, %d removed methods%n", diff.get("added").size(), diff.get("changed").size(), diff.get("removed").size()));
         if (!p.notWired.isEmpty()) b.append("Not started by Spring: ").append(p.notWired.size()).append(" annotated method(s), see report.md\n");
+        if (p.secrets > 0) b.append("Secrets masked: ").append(p.secrets).append('\n');
         for (String w : p.warnings) b.append("WARNING: ").append(w).append('\n');
         return b.toString();
     }
-    static String markdown(Project p, FlowBuilder fb, Map<String, List<String>> diff) {
+    static String markdown(Project p, FlowBuilder fb, Map<String, List<String>> diff, List<String> stale) {
         StringBuilder b = new StringBuilder("# capmap report\n\n```\n" + summary(p, fb, diff) + "```\n\n## Flows\n\n| # | Kind | Trigger | Ends at | Confidence |\n|---|---|---|---|---|\n");
         for (Flow f : fb.flows) b.append(String.format("| %s | %s | `%s` | %s | %s |%n", f.id, f.kind, f.trigger.replace("|", "\\|"),
                 f.exits.isEmpty() ? "response only" : f.exits.stream().map(x -> x.kind() + " " + x.op().toLowerCase() + " " + x.target()).distinct().collect(Collectors.joining(", ")).replace("|", "\\|"), f.sure));
+        if (!stale.isEmpty()) { b.append("\n## Stale capabilities\n\nThe code behind these has changed. Extract them again before using them as proof.\n\n"); stale.forEach(x -> b.append("- ").append(x).append('\n')); }
         b.append("\n## Entry points Spring never starts\n\nThe annotation is there, but nothing creates the class as a bean. Usually switched-off code; if it does run, tell capmap how with the `bean` rule.\n\n");
         if (p.notWired.isEmpty()) b.append("None.\n");
         p.notWired.forEach((id, what) -> { Method m = p.methods.get(id); b.append("- ").append(what).append(": `").append(m.label()).append("` ").append(m.file).append(':').append(m.start).append('\n'); });

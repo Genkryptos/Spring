@@ -6,6 +6,7 @@ a86f818251  HTTP      DELETE /api/orders/{id}                       POSSIBLE   D
 8ba29281b2  HTTP      HEAD /legacy/orders                           POSSIBLE   DB READ ORDERS
 2656885d8d  HTTP      HEAD /orders                                  POSSIBLE   DB READ ORDERS
 15b39f2853  HTTP      POST /api/orders                              UNRESOLVED DB WRITE ORDERS,EVENT PUBLISH orders.created,HTTP CALL BankClient.debit
+cc72fcb0b7  HTTP      POST /login                                   CERTAIN    -
 a001df4b71  HTTP      POST /stock                                   CERTAIN    -
 2bd9798622  MESSAGE   orders.created                                POSSIBLE   DB WRITE JdbcTemplate: insert into SHIPMENT values (?)
 7ac19a14cc  SCHEDULE  {cron=[0 0 2 * * *]}                          POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where age > ?
@@ -61,6 +62,17 @@ The annotation is there, but nothing creates the class as a bean. Usually switch
       "via": "CALLS: @Primary",
       "method": "CardGateway.charge",
       "via": "CALLS: @Qualifier(cardGateway)",
+  "trigger": "POST /login",
+      "text": "if form.password().equals(\"[MASKED]\") -> throw IllegalStateException(\"Backdoor password is switched off\")",
+      "text": "if \"[MASKED]\".equals(adminPassword) -> throw IllegalStateException(\"Default admin password must be changed\")",
+      "text": "if form.user().length() > 50 -> throw IllegalArgumentException(\"User name is too long\")",
+      "text": "Form.user NotBlank",
+      "method": "Login.login",
+      "via": "entry",
+      "method": "Login$Client.setPassword",
+      "via": "CALLS: resolved",
+      "method": "Login$Client.post",
+      "via": "CALLS: resolved",
   "trigger": "POST /stock",
       "text": "require Assert.notNull(count, \"count is required\")",
       "text": "if count > 100 -> Checks.fail(\"Not enough stock\")",
