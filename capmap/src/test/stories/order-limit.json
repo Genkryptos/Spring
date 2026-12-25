@@ -1,0 +1,9 @@
+{
+  "title": "Safer ordering",
+  "criteria": [
+    { "id": "AC1", "text": "An order above the customer's limit is refused." },
+    { "id": "AC2", "text": "When a purchase is called off, the buyer gets a message that names the reason." },
+    { "id": "AC3", "text": "An order can be paid with a gift card." },
+    { "id": "AC4", "text": "Tax is added to the price." }
+  ]
+}

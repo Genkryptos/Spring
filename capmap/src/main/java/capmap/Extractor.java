@@ -22,6 +22,10 @@ final class Extractor {
     private final Map<String, String> constants = new HashMap<>();
     private final Set<String> packages = new HashSet<>();
     private final Set<String> alwaysThrows = new HashSet<>();           // helpers such as Asserts.fail(..)
+    private final Set<String> lombokMethods = new HashSet<>();          // declared by Lombok.declare
+    private static final Set<String> BUILDER = Set.of("Builder", "SuperBuilder");
+    private record Composed(Base by, ClassTree tree) {}
+    private final Map<String, Composed> composed = new HashMap<>();      // annotations declared in the project
     private final Map<String, Integer> methodNames = new HashMap<>();   // "name/argCount" seen in the project
 
     Extractor(Path repo, Rules rules) { this.repo = repo.toAbsolutePath().normalize(); this.rules = rules; }
@@ -52,22 +56,32 @@ final class Extractor {
         for (var u : units) new Names(u).scan(u, null);
         for (var u : units) new Declarations(u).scan(u, null);
         dispatch();
-        for (var u : units) new Calls(u).scan(u, null);
+        for (var u : units) if (!proto(u.getSourceFile().toUri().getPath())) new Calls(u).scan(u, null);
         if (!missing.isEmpty()) project.warnings.add(missing.size() + " library packages are not on the classpath, so some calls "
                 + "cannot be confirmed. Pass --classpath (see README).");
+        if (project.failed > 0) project.warnings.add("capmap failed on " + project.failed + " call(s). They are listed as unresolved.");
         scanOtherFiles();
         return project;
     }
 
     /** The compiler only ever sees source with the secrets already taken out. */
     private List<JavaFileObject> masked(List<Path> files) throws IOException {
-        Secrets secrets = new Secrets(rules); List<JavaFileObject> out = new ArrayList<>();
+        Secrets secrets = new Secrets(rules); for (Path f : files) if (!proto(f.toString().replace('\\', '/'))) secrets.learn(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
+        List<JavaFileObject> out = new ArrayList<>(); Map<java.net.URI, String> lombok = new LinkedHashMap<>();
         for (Path f : files) {
             String text = secrets.mask(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
-            out.add(new SimpleJavaFileObject(f.toUri(), JavaFileObject.Kind.SOURCE) { @Override public CharSequence getCharContent(boolean ignore) { return text; } });
+            if (text.contains("lombok.")) lombok.put(f.toUri(), text); else out.add(file(f.toUri(), text));
         }
         project.secrets = secrets.count;
+        if (!lombok.isEmpty()) {
+            JavacTask task = (JavacTask) ToolProvider.getSystemJavaCompiler().getTask(null, null, d -> {}, List.of("-proc:none"), null, lombok.entrySet().stream().map(e -> file(e.getKey(), e.getValue())).toList());
+            SourcePositions pos = Trees.instance(task).getSourcePositions();
+            for (CompilationUnitTree u : task.parse()) { var uri = u.getSourceFile().toUri(); out.add(file(uri, Lombok.declare(lombok.get(uri), u, pos))); }
+        }
         return out;
+    }
+    private static JavaFileObject file(java.net.URI uri, String text) {
+        return new SimpleJavaFileObject(uri, JavaFileObject.Kind.SOURCE) { @Override public CharSequence getCharContent(boolean ignore) { return text; } };
     }
 
     private List<Path> sources() throws IOException {
@@ -76,11 +90,25 @@ final class Extractor {
                     && !p.endsWith("package-info.java") && !p.endsWith("module-info.java")).sorted().toList();
         }
     }
+    /** Changes when anything that can change the index does: the files read, or the names of files that are only counted. */
+    String inputs() throws IOException {
+        StringBuilder b = new StringBuilder();
+        try (Stream<Path> s = Files.walk(repo)) {
+            for (Path p : (Iterable<Path>) s.filter(Files::isRegularFile).filter(x -> !skip(x)).sorted()::iterator) {
+                String n = p.getFileName().toString();
+                if (n.matches(".*\\.(kt|groovy|bpmn)")) b.append(repo.relativize(p)).append('\n');
+                if (n.endsWith(".java") || n.endsWith(".xml")) b.append(repo.relativize(p)).append(' ').append(sha(new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1))).append('\n');
+            }
+        }
+        return sha(b.toString());
+    }
+    /** Message classes and service stubs written by protoc. They are treated like a library: an implementation of a gRPC service is an entry point, and nothing is followed into them. */
+    private static boolean proto(String file) { return file.matches(".*/(generated-sources|generated)/(sources?/)?proto.*"); }
     private boolean skip(Path p) {
         String r = "/" + repo.relativize(p).toString().replace('\\', '/');
         if (r.contains("/target/generated-sources/") || r.contains("/build/generated/")) return false;       // OpenAPI, MapStruct, jOOQ output
-        return r.contains("/src/test/") || r.contains("/target/") || r.contains("/build/") || r.contains("/.git/")
-                || r.contains("/node_modules/") || r.contains("/src/integrationTest/");
+        return r.toLowerCase(Locale.ROOT).matches(".*/src/[^/]*test[^/]*/.*") || r.contains("/target/") || r.contains("/build/") || r.contains("/.git/")
+                || r.contains("/node_modules/");
     }
     private void scanOtherFiles() throws IOException {
         int kotlin = 0, bpmn = 0, xml = 0;
@@ -135,17 +163,52 @@ final class Extractor {
             file = repo.relativize(Path.of(u.getSourceFile().toUri())).toString().replace('\\', '/');
             try { text = u.getSourceFile().getCharContent(true).toString(); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
             starts = IntStream.concat(IntStream.of(0), IntStream.range(0, text.length()).filter(i -> text.charAt(i) == '\n').map(i -> i + 1)).toArray();
+            for (int i = text.indexOf(Lombok.START); i >= 0; i = text.indexOf(Lombok.START, i + 1)) added.put(i, text.indexOf(Lombok.END, i));
             for (ImportTree i : u.getImports()) { String q = i.getQualifiedIdentifier().toString(); imports.put(q.substring(q.lastIndexOf('.') + 1), q); }
+        }
+        private final TreeMap<Integer, Integer> added = new TreeMap<>();        // what Lombok.declare put in
+        @Override public Void scan(Tree t, Void x) {
+            if (!added.isEmpty() && (t instanceof MethodTree || t instanceof ClassTree)) {
+                int p = (int) pos.getStartPosition(unit, t); var in = added.floorEntry(p);
+                if (in != null && p < in.getValue()) { if (t instanceof MethodTree && el(t) instanceof ExecutableElement e) lombokMethods.add(methodId(e)); return null; }
+            }
+            return super.scan(t, x);
         }
         // The compiler discards its own line table after analysis, so keep one here
         private int[] starts;
         private int lineAt(long p) { int i = Arrays.binarySearch(starts, (int) p); return i >= 0 ? i + 1 : -i - 1; }
         int line(Tree t) { long p = pos.getStartPosition(unit, t); return p < 0 ? 0 : lineAt(p); }
         int endLine(Tree t) { long p = pos.getEndPosition(unit, t); return p < 0 ? line(t) : lineAt(p); }
-        String src(Tree t) { long a = pos.getStartPosition(unit, t), b = pos.getEndPosition(unit, t); return a < 0 || b < a ? t.toString() : text.substring((int) a, (int) b); }
-        Element el(Tree t) { TreePath p = trees.getPath(unit, t); return p == null ? null : trees.getElement(p); }
+        String src(Tree t) {
+            long a = pos.getStartPosition(unit, t), b = pos.getEndPosition(unit, t); if (a < 0 || b < a) return t.toString();
+            if (added.isEmpty() || added.ceilingKey((int) a) == null || added.ceilingKey((int) a) >= b) return text.substring((int) a, (int) b);
+            StringBuilder s = new StringBuilder(); int from = (int) a;                                  // without what Lombok.declare put in
+            for (var e : added.subMap((int) a, (int) b).entrySet()) { s.append(text, from, e.getKey()); from = e.getValue() + Lombok.END.length(); }
+            return s.append(text, from, (int) b).toString();
+        }
+        /** The compiler only needs the node and the class around it. trees.getPath would search the whole file for every call: minutes for a 10 MB generated file. */
+        TreePath path(Tree t) { return new TreePath(getCurrentPath() != null ? getCurrentPath() : new TreePath(unit), t); }
+        Element el(Tree t) { return t == null ? null : trees.getElement(path(t)); }
 
+        /** Annotations as Spring sees them: a project annotation such as @AfterStartUp also counts as the @EventListener on it. */
         List<Ann> anns(ModifiersTree m) {
+            List<Ann> out = new ArrayList<>(); for (Ann a : written(m)) { out.add(a); inherit(a, out, new HashSet<>(Set.of(a.name()))); }
+            return out;
+        }
+        private void inherit(Ann a, List<Ann> out, Set<String> seen) {
+            Composed c = composed.get(a.name()); if (c == null) return;
+            for (Ann in : c.by().written(c.tree().getModifiers())) {
+                if (!seen.add(in.name())) continue;
+                Map<String, List<String>> args = new LinkedHashMap<>(in.args());
+                for (Tree t : c.tree().getMembers()) if (t instanceof MethodTree attr) for (Ann alias : c.by().written(attr.getModifiers())) {
+                    if (!alias.name().equals("AliasFor") || alias.first("annotation") == null || !simple(alias.first("annotation").replaceAll("\\.class$", "")).equals(in.name())) continue;
+                    List<String> v = a.args().getOrDefault(attr.getName().toString(), attr.getDefaultValue() instanceof ExpressionTree d ? c.by().values(d) : List.of());
+                    if (!v.isEmpty()) args.put(alias.first("attribute", "value") != null ? alias.first("attribute", "value") : attr.getName().toString(), v);
+                }
+                Ann full = new Ann(in.name(), args); out.add(full); inherit(full, out, seen);
+            }
+        }
+        List<Ann> written(ModifiersTree m) {
             List<Ann> out = new ArrayList<>();
             for (AnnotationTree a : m.getAnnotations()) {
                 Map<String, List<String>> args = new LinkedHashMap<>();
@@ -181,6 +244,10 @@ final class Extractor {
     /** Pass 0: constants and method names, needed before anything else is interpreted. */
     private final class Names extends Base {
         Names(CompilationUnitTree u) { super(u); }
+        @Override public Void visitClass(ClassTree c, Void x) {
+            if (c.getKind() == Tree.Kind.ANNOTATION_TYPE) composed.putIfAbsent(c.getSimpleName().toString(), new Composed(this, c));
+            return super.visitClass(c, x);
+        }
         @Override public Void visitVariable(VariableTree v, Void x) {
             if (v.getModifiers().getFlags().containsAll(Set.of(Modifier.STATIC, Modifier.FINAL)) && v.getInitializer() instanceof LiteralTree l
                     && l.getValue() instanceof String s) constants.putIfAbsent(v.getName().toString(), s);
@@ -219,9 +286,9 @@ final class Extractor {
             if (trees.getElement(getCurrentPath()) instanceof TypeElement te) {
                 Type t = new Type();
                 t.id = typeId(te); t.simple = te.getSimpleName().isEmpty() ? t.id.substring(t.id.lastIndexOf('.') + 1) : te.getSimpleName().toString();
-                t.file = file; t.start = line(c); t.end = endLine(c); t.kind = te.getKind().name(); t.hash = sha(src(c));
+                t.proto = proto(file); t.file = file; t.start = line(c); t.end = endLine(c); t.kind = te.getKind().name(); t.hash = sha(src(c));
                 t.isAbstract = te.getKind().isInterface() || te.getModifiers().contains(Modifier.ABSTRACT);
-                t.anns.addAll(anns(c.getModifiers()));
+                t.anns.addAll(anns(c.getModifiers())); t.builder = t.ann(BUILDER) != null;
                 List<Tree> declared = new ArrayList<>(c.getImplementsClause()); if (c.getExtendsClause() != null) declared.add(c.getExtendsClause());
                 for (Tree s : declared) {
                     String n = simple(s.toString());
@@ -242,7 +309,7 @@ final class Extractor {
                 Method init = null;
                 for (Tree m : c.getMembers()) {
                     if (m instanceof VariableTree v) {
-                        for (Ann a : anns(v.getModifiers())) if (Set.of("NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Pattern", "Email", "Positive",
+                        for (Ann a : written(v.getModifiers())) if (Set.of("NotNull", "NotBlank", "NotEmpty", "Size", "Min", "Max", "Pattern", "Email", "Positive",
                                 "PositiveOrZero", "Negative", "Digits", "Past", "PastOrPresent", "Future", "FutureOrPresent", "DecimalMin", "DecimalMax").contains(a.name())) {
                             String fid = t.id + "#" + v.getName(), source = src(v);
                             project.fields.put(fid, new Field(fid, t.id, v.getName().toString(), file, line(v), endLine(v), sha(source), source));
@@ -272,9 +339,10 @@ final class Extractor {
                 r.isAbstract = m.getBody() == null; r.accessor = accessor(m);
                 r.isMain = r.isStatic && r.name.equals("main");
                 r.anns.addAll(anns(m.getModifiers()));
+                if (r.ann(BUILDER) != null) project.types.get(r.type).builder = true;                  // @Builder on a constructor
                 for (VariableTree p : m.getParameters()) {
                     String t = simple(String.valueOf(p.getType())); r.paramTypes.add(t);
-                    for (Ann a : anns(p.getModifiers())) if (a.name().equals("Valid") || a.name().equals("Validated")) r.validParams.add(t);
+                    for (Ann a : written(p.getModifiers())) if (a.name().equals("Valid") || a.name().equals("Validated")) r.validParams.add(t);
                 }
                 Ann sec = r.ann(Set.of("PreAuthorize", "Secured", "RolesAllowed"));
                 if (sec != null) r.signals.add(new Signal("SECURITY", sec.name() + " " + sec.args(), m.getModifiers().getAnnotations().stream().filter(a -> simple(a.getAnnotationType().toString()).equals(sec.name())).findFirst().map(this::line).orElse(r.start)));
@@ -308,15 +376,16 @@ final class Extractor {
     private void dispatch() {
         Set<String> objectMethods = Set.of("toString", "equals", "hashCode");
         for (var en : typeElements.entrySet()) {
-            Type t = project.types.get(en.getKey()); TypeElement te = en.getValue();
+            Type t = project.types.get(en.getKey()); TypeElement te = en.getValue(); if (t.proto) continue;
             Set<TypeElement> supers = new LinkedHashSet<>(); allSupers(te.asType(), supers);
-            List<ExecutableElement> members = ElementFilter.methodsIn(elements.getAllMembers(te));
+            Map<String, List<ExecutableElement>> members = new HashMap<>();                           // by name and parameter count: the full check is slow
+            for (ExecutableElement m : ElementFilter.methodsIn(elements.getAllMembers(te))) members.computeIfAbsent(m.getSimpleName() + "/" + m.getParameters().size(), k -> new ArrayList<>()).add(m);
             for (TypeElement s : supers) {
-                boolean inProject = project.types.containsKey(typeId(s));
+                boolean inProject = project.types.containsKey(typeId(s)) && !project.types.get(typeId(s)).proto;
                 for (ExecutableElement sm : ElementFilter.methodsIn(s.getEnclosedElements())) {
                     if (sm.getModifiers().contains(Modifier.STATIC) || sm.getModifiers().contains(Modifier.PRIVATE)) continue;
-                    for (ExecutableElement m : members) {
-                        if (!m.getSimpleName().equals(sm.getSimpleName()) || m.equals(sm) || !elements.overrides(m, sm, te)) continue;
+                    for (ExecutableElement m : members.getOrDefault(sm.getSimpleName() + "/" + sm.getParameters().size(), List.of())) {
+                        if (m.equals(sm) || !elements.overrides(m, sm, te)) continue;
                         Method impl = project.methods.get(methodId(m));
                         if (impl == null) continue;
                         if (inProject && !t.isAbstract && !impl.isAbstract)
@@ -326,10 +395,16 @@ final class Extractor {
                 }
             }
         }
+        for (var en : typeElements.entrySet()) {
+            if (project.types.get(en.getKey()).isAbstract && en.getValue().getKind().isInterface()) continue;
+            Set<TypeElement> supers = new LinkedHashSet<>(); allSupers(en.getValue().asType(), supers);
+            for (TypeElement s : supers) if (project.types.containsKey(typeId(s))) for (ExecutableElement sm : ElementFilter.methodsIn(s.getEnclosedElements()))
+                if (sm.getModifiers().contains(Modifier.ABSTRACT) && lombokField(en.getValue(), sm.getSimpleName().toString(), sm.getParameters().size()) != null) project.lombokImpls.add(methodId(sm));
+        }
         // Code nobody wrote by hand: @Generated classes and MyBatis Generator's criteria builders
         for (Type t : project.types.values()) {
             String outer = t.id.replaceAll("\\$.*", "");
-            t.generated = t.ann(Set.of("Generated")) != null || project.types.containsKey(outer + "$GeneratedCriteria");
+            t.generated = t.proto || t.ann(Set.of("Generated")) != null || project.types.containsKey(outer + "$GeneratedCriteria");
         }
         // @Override with no visible parent: the parent is in a library that is not on the classpath
         Set<String> overriding = new HashSet<>();
@@ -337,6 +412,23 @@ final class Extractor {
         for (Method m : project.methods.values())
             if (m.ann(Set.of("Override")) != null && !overriding.contains(m.id) && !objectMethods.contains(m.name)
                     && !project.types.get(m.type).isAbstract) m.callback = true;
+    }
+    /** The field behind a getter or setter that Lombok generates for this type or one of its parents, or null. */
+    private VariableElement lombokField(TypeElement type, String name, int argc) {
+        String prop = name.matches("(get|set)[A-Z].*") ? name.substring(3) : name.matches("is[A-Z].*") ? name.substring(2) : null;
+        boolean set = name.startsWith("set"); if (prop == null || argc != (set ? 1 : 0)) return null;
+        Set<TypeElement> all = new LinkedHashSet<>(List.of(type)); allSupers(type.asType(), all);          // a parent's private fields are not members, but their getters are inherited
+        for (TypeElement t : all) {
+            Type owner = project.types.get(typeId(t)); if (owner == null) continue;
+            for (VariableElement f : ElementFilter.fieldsIn(t.getEnclosedElements())) {
+                String n = f.getSimpleName().toString();
+                if (!n.equalsIgnoreCase(prop) && !n.equalsIgnoreCase("is" + prop)) continue;
+                Set<String> on = new HashSet<>(Set.of("Data", set ? "Setter" : "Getter")); if (!set) on.add("Value");
+                if (owner.ann(on) != null || f.getAnnotationMirrors().stream().anyMatch(a -> on.contains(a.getAnnotationType().asElement().getSimpleName().toString()))
+                        || trees.getTree(f) instanceof VariableTree v && v.getModifiers().getAnnotations().stream().anyMatch(a -> on.contains(simple(a.getAnnotationType().toString())))) return f;
+            }
+        }
+        return null;
     }
     private void allSupers(TypeMirror t, Set<TypeElement> out) {
         for (TypeMirror s : types.directSupertypes(t))
@@ -362,7 +454,13 @@ final class Extractor {
         @Override public Void visitMethod(MethodTree m, Void x) {
             Method r = trees.getElement(getCurrentPath()) instanceof ExecutableElement e ? project.methods.get(methodId(e)) : null;
             if (r == null) return super.visitMethod(m, x);
-            stack.push(r); super.visitMethod(m, x); stack.pop(); return null;
+            builderVars.clear(); stack.push(r); super.visitMethod(m, x); stack.pop(); return null;
+        }
+        @Override public Void visitVariable(VariableTree v, Void x) {
+            super.visitVariable(v, x);
+            if (v.getType() != null && builderType(v.getType()) || v.getInitializer() instanceof MethodInvocationTree i && builder(i)
+                    && !(i.getMethodSelect() instanceof MemberSelectTree b && b.getIdentifier().contentEquals("build"))) builderVars.add(v.getName().toString());
+            return null;
         }
         @Override public Void visitMethodInvocation(MethodInvocationTree i, Void x) {
             ExpressionTree sel = i.getMethodSelect();
@@ -374,7 +472,7 @@ final class Extractor {
             return null;
         }
         @Override public Void visitMemberReference(MemberReferenceTree r, Void x) {
-            super.visitMemberReference(r, x);
+            super.visitMemberReference(r, x); implemented(r);
             record(r, r.getName().toString(), r.getQualifierExpression(), el(r), List.of()); return null;
         }
         @Override public Void visitNewClass(NewClassTree n, Void x) {
@@ -395,7 +493,17 @@ final class Extractor {
             return null;
         }
 
+        /** The compiler can fail on a call into code it could not load. That call becomes a visible gap; the rest of the index goes on. */
         private void record(Tree at, String name, ExpressionTree recv, Element target, List<? extends ExpressionTree> args) {
+            Method cur = stack.peek(); int calls = cur == null ? 0 : cur.calls.size();
+            try { resolve(at, name, recv, target, args); }
+            catch (RuntimeException e) {
+                if (cur == null || cur.calls.size() > calls) return;
+                project.callsUnresolved++; project.unresolved.add(file + ":" + line(at) + "  " + oneLine(src(at), 100)); project.failed++;
+                cur.calls.add(new Call("?:" + oneLine(src(at), 80), null, name, null, null, null, null, Sure.UNRESOLVED, "capmap failed on this call: " + e, line(at)));
+            }
+        }
+        private void resolve(Tree at, String name, ExpressionTree recv, Element target, List<? extends ExpressionTree> args) {
             Method cur = stack.peek(); if (cur == null) return;
             if (target instanceof ExecutableElement ex && !(ex.getEnclosingElement() instanceof TypeElement && !typeId((TypeElement) ex.getEnclosingElement()).isEmpty())) {
                 project.callsCertain++; return;                       // array constructor such as String[]::new
@@ -405,7 +513,7 @@ final class Extractor {
                     cur.calls.add(new Call(methodId(c), typeId((TypeElement) c.getEnclosingElement()), "<init>", null, null, null, null, Sure.CERTAIN, "constructor", line(at)));
                 return;
             }
-            TypeMirror rt = recv == null ? null : trees.getTypeMirror(trees.getPath(unit, recv));
+            TypeMirror rt = recv == null ? null : trees.getTypeMirror(path(recv));
             String recvId = null, recvSimple = null;
             boolean viaLombok = recv != null && generated.containsKey(recv); if (viaLombok) rt = generated.get(recv);
             if (rt instanceof TypeVariable tv) rt = tv.getUpperBound();
@@ -416,14 +524,29 @@ final class Extractor {
             if (recv == null && target instanceof ExecutableElement) { recvId = cur.type; recvSimple = project.types.get(cur.type).simple; }
             if (recvSimple == null || recvSimple.isEmpty() || rt != null && rt.getKind() == TypeKind.ERROR) recvSimple = declaredType(recv, recvSimple);
 
+            String on = target instanceof ExecutableElement m && !m.getModifiers().contains(Modifier.STATIC) && inside(cur.type, m) ? recv == null || recv.toString().equals("this") ? "this" : recv.toString().equals("super") ? "super" : null : null;
             String via = null, qualifier = null;
             if (recv != null && el(recv) instanceof VariableElement v && v.getKind() == ElementKind.FIELD) { via = v.getSimpleName().toString(); qualifier = qualifier(v); }
             String arg0 = args.isEmpty() ? null : argument(args.get(0));
 
             Sure sure; String to, why, owner = null;
+            List<ExecutableElement> same = recvId != null || recv == null ? byName(recv == null ? cur.type : recvId, name, args.size()) : List.of();
+            if (same.size() > 1) {
+                boolean guessed = !(target instanceof ExecutableElement) || args.stream().anyMatch(a -> typeOf(a, false) == null);     // with an unknown argument the compiler just takes the first overload
+                if (guessed) { List<ExecutableElement> fit = same.stream().filter(o -> fits(o, args)).toList(); if (!fit.isEmpty()) same = fit; if (same.size() == 1) target = same.get(0); }
+                else same = List.of();
+            }
+            if (same.size() > 1) {                                  // the compiler could not choose between overloads, so any of them may run
+                project.callsPossible++;
+                for (ExecutableElement o : same) cur.calls.add(new Call(methodId(o), typeId((TypeElement) o.getEnclosingElement()), name, recvId != null ? recvId : cur.type, via, qualifier, arg0, Sure.POSSIBLE, "one of " + same.size() + " overloads", line(at)));
+                if (same.stream().map(o -> types.erasure(o.getReturnType()).toString()).distinct().count() == 1) generated.put(at, same.get(0).getReturnType());
+                return;
+            }
             if (target instanceof ExecutableElement m) {
+                if (same.size() == 1) generated.put(at, m.getReturnType());
                 owner = typeId((TypeElement) m.getEnclosingElement()); to = methodId(m); sure = Sure.CERTAIN; why = "resolved";
                 project.callsCertain++;
+                if (lombokMethods.contains(to)) return;
                 if (!project.methods.containsKey(to)) {
                     if (recvId == null || !project.types.containsKey(recvId)) {
                         String os = ((TypeElement) m.getEnclosingElement()).getSimpleName().toString();
@@ -433,14 +556,14 @@ final class Extractor {
                     to = "lib:" + recvSimple + "#" + name;
                 }
             } else {
-                ExecutableElement named = recvId != null || recv == null ? byName(recv == null ? cur.type : recvId, name, args.size()) : null;
+                ExecutableElement named = same.isEmpty() ? null : same.get(0);
                 String local = named == null ? null : methodId(named);
                 if (named != null) generated.put(at, named.getReturnType());
                 if (viaLombok && recvId != null && !project.types.containsKey(recvId) && !interesting(recvSimple, name)) {    // e.g. order.getAmount().equals(..)
                     project.callsCertain++;
                     ElementFilter.methodsIn(elements.getAllMembers(elements.getTypeElement(recvId.replace('$', '.')))).stream()
                             .filter(q -> q.getSimpleName().contentEquals(name) && q.getParameters().size() == args.size()).findFirst()
-                            .ifPresent(q -> generated.put(at, types.asMemberOf((DeclaredType) generated.get(recv), q) instanceof ExecutableType et ? et.getReturnType() : q.getReturnType()));
+                            .ifPresent(q -> generated.put(at, generated.get(recv) instanceof DeclaredType d && types.asMemberOf(d, q) instanceof ExecutableType et ? et.getReturnType() : q.getReturnType()));
                     return;
                 }
                 String rtype = recv == null ? cur.type : recvId;
@@ -450,41 +573,45 @@ final class Extractor {
                 else if (local != null) { to = local; sure = Sure.POSSIBLE; why = "matched by name and argument count"; project.callsPossible++; }
                 else if (libParent) { to = "lib:" + project.types.get(rtype).simple + "#" + name; recvSimple = project.types.get(rtype).simple; recvId = rtype;
                     sure = Sure.POSSIBLE; why = "inherited from a library that is not on the classpath"; project.callsPossible++; }
-                else if (isLibrary(recv, recvSimple) && !(recvSimple == null && methodNames.containsKey(name + "/" + args.size()))) {
+                else if (isLibrary(recv, recvSimple, name) && (recv == null || !(recvSimple == null && methodNames.containsKey(name + "/" + args.size())))) {
                     library.add(at); project.callsLibraryMissing++;
                     if (!interesting(recvSimple, name)) return;
                     to = "lib:" + recvSimple + "#" + name; sure = Sure.POSSIBLE; why = "library not on the classpath";
                 } else { to = "?:" + oneLine(src(at), 80); sure = Sure.UNRESOLVED; why = "target unknown"; project.callsUnresolved++;
                     project.unresolved.add(file + ":" + line(at) + "  " + oneLine(src(at), 100)); }
             }
-            cur.calls.add(new Call(to, owner, name, recvId != null ? recvId : recvSimple, via, qualifier, arg0, sure, why, line(at)));
+            cur.calls.add(new Call(to, owner, name, recvId != null ? recvId : recvSimple, via, qualifier, arg0, sure, why, line(at), on));
+        }
+        /** The method belongs to this class or a parent, not to a class around it. */
+        private boolean inside(String type, ExecutableElement m) {
+            TypeElement te = typeElements.get(type), owner = m.getEnclosingElement() instanceof TypeElement o ? o : null;
+            return te != null && owner != null && (owner.equals(te) || types.isSubtype(types.erasure(te.asType()), types.erasure(owner.asType())));
         }
         /** Getters, setters, builders and loggers Lombok writes at compile time. */
         private boolean lombok(Tree at, String name, int argc, String type, ExpressionTree recv) {
             Type cur = project.types.get(stack.peek().type);
-            if (recv instanceof IdentifierTree id && id.getName().contentEquals("log") && cur.ann(Set.of("Slf4j", "Log4j2", "Log", "CommonsLog", "Log4j")) != null) return true;
+            if (recv instanceof IdentifierTree id && id.getName().contentEquals("log"))
+                for (String o = cur.id; o != null; o = o.contains("$") ? o.substring(0, o.lastIndexOf('$')) : null)          // also inside an anonymous class
+                    if (project.types.containsKey(o) && project.types.get(o).ann(Set.of("Slf4j", "Log4j2", "Log", "CommonsLog", "Log4j", "XSlf4j", "JBossLog", "Flogger")) != null) return true;
             if (recv != null && builder(recv)) { library.add(at); return true; }
             Type t = type == null ? null : project.types.get(type); if (t == null) return false;
-            if (name.equals("builder") && argc == 0 && t.ann(Set.of("Builder", "SuperBuilder")) != null) { builders.add(at); return true; }
-            if (name.equals("toBuilder") && t.ann(Set.of("Builder", "SuperBuilder")) != null) { builders.add(at); return true; }
-            String prop = name.matches("(get|set)[A-Z].*") ? name.substring(3) : name.matches("is[A-Z].*") ? name.substring(2) : null;
-            if (prop == null) return false;
-            for (VariableElement f : ElementFilter.fieldsIn(elements.getAllMembers(typeElements.get(type)))) {
-                String n = f.getSimpleName().toString();
-                if (!n.equalsIgnoreCase(prop) && !n.equalsIgnoreCase("is" + prop)) continue;
-                Type owner = project.types.get(typeId((TypeElement) f.getEnclosingElement())); if (owner == null) continue;
-                Set<String> on = new HashSet<>(Set.of("Data", name.startsWith("set") ? "Setter" : "Getter")); if (!name.startsWith("set")) on.add("Value");
-                boolean fieldAnn = trees.getTree(f) instanceof VariableTree vt && Model.find(anns(vt.getModifiers()), on) != null;
-                if (owner.ann(on) == null && !fieldAnn) continue;
-                if (!name.startsWith("set")) generated.put(at, f.asType());
-                return true;
-            }
-            return false;
+            if (name.equals("builder") && argc == 0 && t.builder) { builders.add(at); return true; }
+            if (name.equals("toBuilder") && t.builder) { builders.add(at); return true; }
+            VariableElement f = lombokField(typeElements.get(type), name, argc);
+            if (f == null) return false;
+            if (!name.startsWith("set")) generated.put(at, f.asType());
+            return true;
+        }
+        private final Set<String> builderVars = new HashSet<>();            // variables that hold a builder Lombok writes
+        private boolean builderType(Tree t) {
+            String n = simple(String.valueOf(t)); if (!n.endsWith("Builder")) return false;
+            String of = n.substring(0, n.length() - 7); return project.types.values().stream().anyMatch(x -> x.builder && x.simple.equals(of));
         }
         private final Set<Tree> builders = Collections.newSetFromMap(new IdentityHashMap<>());
         private boolean builder(ExpressionTree r) {
             while (true) {
                 if (builders.contains(r)) return true;
+                if (r instanceof IdentifierTree id) return builderVars.contains(id.getName().toString());
                 if (r instanceof MethodInvocationTree i) r = i.getMethodSelect(); else if (r instanceof MemberSelectTree m) r = m.getExpression(); else return false;
             }
         }
@@ -496,7 +623,8 @@ final class Extractor {
                     || typeElements.values().stream().anyMatch(t -> { Set<TypeElement> s = new HashSet<>(); allSupers(t.asType(), s);
                         return s.stream().anyMatch(q -> q.getSimpleName().contentEquals(simple)); });
         }
-        private boolean isLibrary(ExpressionTree recv, String simple) {
+        private boolean isLibrary(ExpressionTree recv, String simple, String called) {
+            if (recv == null) return called != null && imports.containsKey(called) && !isProject(imports.get(called));       // import static of a library method
             if (simple != null && imports.containsKey(simple)) return !isProject(imports.get(simple));
             ExpressionTree r = recv;
             while (r instanceof MethodInvocationTree || r instanceof MemberSelectTree || r instanceof ParenthesizedTree) {
@@ -516,16 +644,31 @@ final class Extractor {
             if (recv instanceof IdentifierTree id && imports.containsKey(id.getName().toString())) return id.getName().toString();
             return known == null || known.isEmpty() || known.equals("<any>") ? null : known;
         }
-        private ExecutableElement byName(String type, String name, int argc) {
-            if (type == null || !typeElements.containsKey(type)) return null;
+        /** The type of an argument, or null if it is unknown. Lombok getters are unknown to the compiler but not to us. */
+        private TypeMirror typeOf(Tree a, boolean lombok) {
+            if (lombok && generated.containsKey(a)) return generated.get(a);
+            TypeMirror t = trees.getTypeMirror(path(a));
+            return t == null || t.getKind() == TypeKind.ERROR || t.getKind() == TypeKind.OTHER ? null : t;
+        }
+        private boolean fits(ExecutableElement m, List<? extends ExpressionTree> args) {
+            for (int i = 0; i < args.size(); i++) {
+                TypeMirror a = typeOf(args.get(i), true), p = m.getParameters().get(i).asType();
+                if (a == null || a.getKind() == TypeKind.ERROR || a.getKind() == TypeKind.VOID || p.getKind() == TypeKind.ERROR || args.get(i) instanceof LambdaExpressionTree || args.get(i) instanceof MemberReferenceTree) continue;
+                if (!types.isAssignable(types.erasure(a), types.erasure(p))) return false;
+            }
+            return true;
+        }
+        private List<ExecutableElement> byName(String type, String name, int argc) {
+            if (type == null || !typeElements.containsKey(type)) return List.of();
             List<ExecutableElement> hit = new ArrayList<>();
             for (ExecutableElement m : ElementFilter.methodsIn(elements.getAllMembers(typeElements.get(type))))
                 if (m.getSimpleName().contentEquals(name) && m.getParameters().size() == argc && project.methods.containsKey(methodId(m))) hit.add(m);
-            return hit.size() == 1 ? hit.get(0) : null;
+            return hit;
         }
         private String qualifier(VariableElement field) {
             String q = qualifierOn(trees.getTree(field)); if (q != null) return q;
-            for (ExecutableElement c : ElementFilter.constructorsIn(field.getEnclosingElement().getEnclosedElements()))
+            if (!(field.getEnclosingElement() instanceof TypeElement owner) || !project.types.containsKey(typeId(owner))) return null;    // a library's field; its class may not be on the classpath
+            for (ExecutableElement c : ElementFilter.constructorsIn(owner.getEnclosedElements()))
                 for (VariableElement p : c.getParameters())
                     if (types.isSameType(p.asType(), field.asType()) && p.getSimpleName().equals(field.getSimpleName())) {
                         q = qualifierOn(trees.getTree(p)); if (q != null) return q;
@@ -590,7 +733,13 @@ final class Extractor {
                 stack.peek().signals.add(new Signal("THROW", what, line(t)));
             return super.visitThrow(t, x);
         }
+        /** Remembers which project interface a lambda or method reference stands for. */
+        private void implemented(Tree t) {
+            TypeMirror m = trees.getTypeMirror(path(t));
+            if (m instanceof DeclaredType d && m.getKind() != TypeKind.ERROR && d.asElement() instanceof TypeElement te) project.lambdaTypes.add(typeId(te));
+        }
         @Override public Void visitLambdaExpression(LambdaExpressionTree l, Void x) {
+            implemented(l);
             if (stack.peek() != null && l.getParameters().isEmpty() && l.getBody() instanceof NewClassTree n && n.getIdentifier().toString().endsWith("Exception"))
                 stack.peek().signals.add(new Signal("THROW", oneLine(src(n).replaceFirst("^new ", ""), 200), line(l)));
             return super.visitLambdaExpression(l, x);

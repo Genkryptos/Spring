@@ -26,12 +26,12 @@ final class Secrets {
     private static final Pattern THEN_ARG = Pattern.compile("^\\s*,\\s*[\\w.$]*?" + ID + "\\s*(?:\\(\\s*\\))?\\s*\\)");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]*):([^}]+)}");
 
-    private final Set<String> names, harmless, calls; private final List<Pattern> values = new ArrayList<>();
+    private final Set<String> names, harmless, calls, common; private final List<Pattern> values = new ArrayList<>();
     private final Pattern inText, inComment, inJson;
     int count;
 
     Secrets(Rules rules) {
-        names = lower(rules.set("secret.names")); harmless = lower(rules.set("secret.harmless")); calls = rules.set("secret.calls");
+        names = lower(rules.set("secret.names")); harmless = lower(rules.set("secret.harmless")); calls = rules.set("secret.calls"); common = rules.set("secret.common");
         for (String v : rules.startingWith("secret.value.")) values.add(Pattern.compile(v));
         String any = "(?:" + String.join("|", names.stream().map(n -> String.join("[_.-]?", n.split(""))).toList()) + ")";
         String value = "('[^']+'|[^\\s&;,\"'\\\\)?:#$%{<\\[][^\\s&;,\"'\\\\)]*)";
@@ -49,7 +49,57 @@ final class Secrets {
     }
     private boolean endsSecret(String name) { String n = plain(name); return names.stream().anyMatch(n::endsWith); }
 
+    /** One pair of round brackets: the name before it and its arguments, with where the string literals in them start. */
+    private static final class Brackets { String name = "", self, parent; final List<StringBuilder> args = new ArrayList<>(List.of(new StringBuilder())); final List<int[]> literals = new ArrayList<>(); }
+    private static final Pattern NAME = Pattern.compile(ID + "\\s*(?:<[^()]*>)?\\s*$"), GENERIC = Pattern.compile("<[\\w\\s,.?&$@\\[\\]<>]*>"), IDENTIFIER = Pattern.compile("(?:[\\w$]+\\s*\\.\\s*)*" + ID),
+            TEXT_PARAMETER = Pattern.compile("(?s).*\\b(?:String|CharSequence|char\\s*\\[\\s*])\\s*(?:\\.\\.\\.)?\\s*" + ID + "\\s*");
+    private final Set<String> parameters = new HashSet<>();                      // "login/2/1": the second of the two arguments of login
+
+    /** Learns which parameters take a secret, from the names they were given. Call it for every file before the first mask(). */
+    void learn(String s) {
+        if (!TEXT_PARAMETER_QUICK.matcher(s).find()) return;
+        brackets(s, b -> { for (int i = 0; i < b.args.size(); i++) { Matcher m = TEXT_PARAMETER.matcher(b.args.get(i)); if (m.matches() && secret(m.group(1))) parameters.add(b.name + "/" + b.args.size() + "/" + i); } });
+    }
+    private static final Pattern TYPE = Pattern.compile("\\b(?:class|record|enum)\\s+(\\w+)(?:[^{;]*?\\bextends\\s+(\\w+))?");
+    private static final Pattern TEXT_PARAMETER_QUICK = Pattern.compile("(?:String|CharSequence|char\\s*\\[\\s*])\\s*(?:\\.\\.\\.)?\\s*[\\w$]+\\s*[,)]");
+
+    /** Finds the literals passed to such parameters, and the variables: createUser(MAIL, CRED) makes CRED = "x" a secret in this file. */
+    private void passed(String s, Set<Integer> literals, Set<String> variables) {
+        if (parameters.isEmpty()) return;
+        brackets(s, b -> {
+            if (common.contains(b.name)) return;
+            for (int i = 0; i < b.args.size(); i++) {
+                if (!parameters.contains(b.name + "/" + b.args.size() + "/" + i)) continue;
+                for (int[] l : b.literals) if (l[0] == i) literals.add(l[1]);
+                Matcher m = IDENTIFIER.matcher(b.args.get(i).toString().strip()); if (m.matches()) variables.add(m.group(1));
+            }
+        });
+    }
+    private static void brackets(String s, java.util.function.Consumer<Brackets> found) {
+        Deque<Brackets> open = new ArrayDeque<>(); open.push(new Brackets()); StringBuilder last = open.peek().args.get(0);
+        Matcher generic = GENERIC.matcher(s);
+        for (int i = 0; i < s.length(); ) {
+            char c = s.charAt(i); Brackets b = open.peek(); last = b.args.get(b.args.size() - 1);
+            if (s.startsWith("//", i)) { int e = s.indexOf('\n', i); i = e < 0 ? s.length() : e; }
+            else if (s.startsWith("/*", i)) { int e = s.indexOf("*/", i + 2); i = e < 0 ? s.length() : e + 2; last.append(' '); }
+            else if (c == '\'') { i = close(s, i + 1, "'"); last.append("''"); }
+            else if (c == '"') { b.literals.add(new int[]{b.args.size() - 1, i}); String q = s.startsWith("\"\"\"", i) ? "\"\"\"" : "\""; i = close(s, i + q.length(), q); last.append("\"\""); }
+            else if (c == '<' && generic.region(i, s.length()).lookingAt()) { last.append(generic.group()); i = generic.end(); }
+            else if (c == '(' || c == '{' || c == '[') {
+                Brackets n = new Brackets(); n.self = b.self; n.parent = b.parent;
+                if (c == '{') { Matcher t = TYPE.matcher(last); while (t.find()) { n.self = t.group(1); n.parent = t.group(2); } last.setLength(0); }
+                if (c == '(') { Matcher m = NAME.matcher(last.substring(Math.max(0, last.length() - 200))); n.name = !m.find() ? "" : m.group(1).equals("this") && b.self != null ? b.self : m.group(1).equals("super") && b.parent != null ? b.parent : m.group(1); }
+                last.append(c); open.push(n); i++;
+            } else if (c == ')' || c == '}' || c == ']') {
+                if (open.size() > 1) { open.pop(); if (c == ')' && !b.name.isEmpty()) found.accept(b); b = open.peek(); b.args.get(b.args.size() - 1).append(c); } i++;
+            } else if (c == ',' && open.size() > 1) { b.args.add(new StringBuilder()); i++; }
+            else if (c == ';') { last.setLength(0); i++; }
+            else { last.append(c); i++; }
+        }
+    }
+
     String mask(String s) {
+        Set<Integer> passed = new HashSet<>(); Set<String> variables = new HashSet<>(); passed(s, passed, variables);
         StringBuilder out = new StringBuilder(s.length()), seen = new StringBuilder();   // seen = the code so far, without comments
         int i = 0, lastEnd = -1; boolean lastInArray = false;
         while (i < s.length()) {
@@ -67,7 +117,7 @@ final class Secrets {
                 String gap = lastEnd < 0 ? null : seen.substring(lastEnd);
                 boolean joined = gap != null && (gap.matches("\\s*\\+\\s*") || lastInArray && gap.matches("\\s*,\\s*"));
                 boolean[] array = {joined && lastInArray};
-                boolean hide = hideable(body) && (joined || isSecret(body, before, after, array));
+                boolean hide = hideable(body) && (joined || passed.contains(i) || isSecret(body, before, after, array, variables));
                 seen.append(lit);
                 if (hide) {
                     out.append(q).append(q.length() == 3 ? "\n" : "").append(MASK);
@@ -90,9 +140,9 @@ final class Secrets {
     /** An empty string or a bare ${placeholder} gives nothing away. */
     private static boolean hideable(String v) { return v.matches("(?s).*[A-Za-z0-9].*") && !v.matches("\\$\\{[^:}]*}|#\\{[^'}]*}"); }
 
-    private boolean isSecret(String v, String before, String after, boolean[] array) {
+    private boolean isSecret(String v, String before, String after, boolean[] array, Set<String> variables) {
         Matcher m = ASSIGN.matcher(before);
-        if (m.find()) { array[0] = m.group(2) != null; return secret(m.group(1)) && !namesItself(m.group(1), v); }
+        if (m.find()) { array[0] = m.group(2) != null; return (secret(m.group(1)) || variables.contains(m.group(1))) && !namesItself(m.group(1), v); }
         if ((m = IN_EXPRESSION.matcher(before)).find() && secret(m.group(1))) return true;
         if ((m = OR_ELSE.matcher(before)).find() && secret(m.group(1)) || (m = CONSTANT_PAIR.matcher(before)).find() && secret(m.group(1))) return true;
         if ((m = ON.matcher(before)).find()) return secret(m.group(1));
@@ -105,7 +155,7 @@ final class Secrets {
         String name = call.group(1).substring(call.group(1).lastIndexOf('.') + 1);
         if (calls.contains(name) && call.group(2).contains(",")) return true;                             // getConnection(url, "user", "pass")
         boolean list = call.group(1).matches("(?:.*\\.)?(?:List|Set|Arrays|Stream)\\.\\w+"), error = name.matches("reject.*|.*Error|.*Exception");
-        return !list && !error && (m = PAIR.matcher(before)).find() && secret(m.group(1));                // put("password", "x")
+        return !list && !error && (m = PAIR.matcher(before)).find() && endsSecret(m.group(1));            // put("password", "x")
     }
     /** PASSWORD = "password" is a field name, not a password. */
     private static boolean namesItself(String id, String v) { return id.equals(id.toUpperCase(Locale.ROOT)) && plain(id).equals(plain(v)); }

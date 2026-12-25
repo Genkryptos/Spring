@@ -15,12 +15,17 @@ public final class Main {
           capmap flow <id>          one flow with steps, rules and exits
           capmap search <words>     find code and the flows that use it
           capmap save <file|folder> check capability JSON and load it; a folder replaces what is loaded
+          capmap delta <folder>     what changed since the capabilities in this folder were accepted
+          capmap baseline <folder>  accept them: record the code as it is now
+          capmap match <story>      find code and capabilities for each acceptance criterion of a story (JSON, already split)
+          capmap report <file>      check the verdicts for a story and write the report
           capmap verify <file>      compare endpoints with a running app's /actuator/mappings JSON
 
         --out defaults to ./capmap-out and holds graph.db, report.md and flows/*.json
         """;
 
     public static void main(String[] a) throws Exception {
+        if (a.length > 0 && Set.of("--help", "-h", "help").contains(a[0])) { System.out.print(USAGE); return; }
         List<String> args = new ArrayList<>(); Map<String, String> opt = new HashMap<>();
         for (int i = 0; i < a.length; i++) if (a[i].startsWith("--")) { if (i + 1 >= a.length) fail("Missing value for " + a[i]); opt.put(a[i].substring(2), a[++i]); } else args.add(a[i]);
         for (String o : opt.keySet()) if (!Set.of("classpath", "source-path", "rules", "out").contains(o)) fail("Unknown option --" + o);
@@ -28,7 +33,7 @@ public final class Main {
         Path out = Path.of(opt.getOrDefault("out", "capmap-out"));
         String cmd = args.get(0);
         if (cmd.equals("index")) { need(args, 2); index(Path.of(args.get(1)), opt, out); return; }
-        if (!Set.of("flows", "flow", "search", "verify", "save").contains(cmd)) fail("Unknown command: " + cmd);
+        if (!Set.of("flows", "flow", "search", "verify", "save", "match", "report", "delta", "baseline").contains(cmd)) fail("Unknown command: " + cmd);
         Path db = out.resolve("graph.db");
         if (!Files.exists(db)) fail("No index at " + db + ". Run: capmap index <repo>");
         try (Store s = new Store(db)) {
@@ -42,8 +47,22 @@ public final class Main {
                     System.out.print(Files.readString(hit.get(0))); } }
                 case "search" -> { need(args, 2); var hits = s.search(String.join(" ", args.subList(1, args.size()))); System.out.println(hits.isEmpty() ? "Nothing found." : String.join("\n", hits)); }
                 case "save" -> { need(args, 2); Path f = Path.of(args.get(1)); if (!Files.exists(f)) fail("No such file or folder: " + f);
-                    boolean ok = false; try { ok = new Capabilities(s.db).save(f); } catch (IllegalArgumentException e) { fail(e.getMessage()); }
+                    boolean ok = false; try { ok = new Capabilities(s.db).save(f, System.out); } catch (IllegalArgumentException e) { fail(e.getMessage()); }
                     if (!ok) System.exit(1); }
+                case "delta", "baseline" -> { need(args, 2); Path f = Path.of(args.get(1)); if (!Files.isDirectory(f)) fail("Not a folder: " + f);
+                    try { Delta d = new Delta(s.db, f); System.out.print(cmd.equals("delta") ? d.report() : d.accept() + "\n"); } catch (IllegalArgumentException e) { fail(e.getMessage()); } }
+                case "match" -> { need(args, 2); Path f = Path.of(args.get(1)); if (!Files.isRegularFile(f)) fail("No such file: " + f);
+                    try {
+                        Story story = Story.read(f); Path w = out.resolve("stories").resolve(story.slug + ".words.json"), to = Check.matchFile(out, story.slug);
+                        var result = new Match(s.db, out).run(story, Files.exists(w) ? Match.words(w, story) : Map.of());
+                        Files.createDirectories(to.getParent()); Files.writeString(to, Json.write(result));
+                        System.out.print(Match.summary(result)); System.out.println("\nWrote " + to + (Files.exists(w) ? "" : "\nFor better results put code words for each criterion in " + w + " and run this again."));
+                    } catch (IllegalArgumentException e) { fail(e.getMessage()); } }
+                case "report" -> { need(args, 2); Path f = Path.of(args.get(1)); if (!Files.isRegularFile(f)) fail("No such file: " + f);
+                    try {
+                        String md = new Check(s.db).report(f, out); Path to = out.resolve("stories").resolve(Story.slug(String.valueOf(((Map<?, ?>) Json.read(Files.readString(f))).get("story"))) + ".report.md");
+                        Files.writeString(to, md); System.out.println(md.substring(0, md.indexOf("\n## ")) + "\nWrote " + to);
+                    } catch (Capabilities.Invalid e) { System.out.println("REJECTED  " + f + "  (no report written)"); e.problems.forEach(x -> System.out.println("  - " + x)); System.exit(1); } }
                 case "verify" -> { need(args, 2); verify(s, Path.of(args.get(1))); }
             }
         }
@@ -69,11 +88,13 @@ public final class Main {
         if (cp != null) cp = expand(cp);
         long t0 = System.currentTimeMillis();
         Rules rules = Rules.load(opt.containsKey("rules") ? Path.of(opt.get("rules")) : null);
-        Project p = new Extractor(repo, rules).run(cp, opt.get("source-path"));
+        Extractor code = new Extractor(repo, rules); String inputs = inputs(code, rules, repo, cp, opt.get("source-path"));
+        if (inputs != null && current(out, inputs)) { System.out.println("Up to date: no code, library or rule changed since the last index, so nothing was done."); return; }
+        Project p = code.run(cp, opt.get("source-path"));
         FlowBuilder fb = new FlowBuilder(p, rules); fb.run();
         Files.createDirectories(out);
         Map<String, List<String>> diff; List<String> stale; int loaded;
-        try (Store s = new Store(out.resolve("graph.db"))) { diff = s.save(p, fb); Capabilities c = new Capabilities(s.db); stale = c.recheck(); loaded = c.loaded().size(); }
+        try (Store s = new Store(out.resolve("graph.db"))) { diff = s.save(p, fb, rules.fingerprint()); Capabilities c = new Capabilities(s.db); stale = c.recheck(); loaded = c.loaded().size(); }
         Path dir = out.resolve("flows"); Files.createDirectories(dir);
         try (Stream<Path> old = Files.list(dir)) { for (Path f : old.filter(x -> x.getFileName().toString().matches("(\\d{3,}-.*|.*-[0-9a-f]{10})\\.json")).toList()) Files.delete(f); }
         for (Flow f : fb.flows) {
@@ -85,7 +106,27 @@ public final class Main {
         System.out.print(Report.summary(p, fb, diff));
         if (loaded > 0) System.out.printf("Capabilities: %d loaded, %d STALE%n", loaded, stale.stream().map(x -> x.substring(0, x.indexOf(':'))).distinct().count());
         stale.forEach(x -> System.out.println("  STALE  " + x));
+        if (inputs != null) try (Store s = new Store(out.resolve("graph.db"))) { s.done(inputs); }          // last, so that an interrupted run is repeated
         System.out.printf("%nWrote %s (%.1fs)%n", out, (System.currentTimeMillis() - t0) / 1000.0);
+    }
+
+    /** A name for everything the index depends on, this program included. Null if that cannot be told. */
+    private static String inputs(Extractor x, Rules rules, Path repo, String cp, String source) throws Exception {
+        if (source != null) return null;
+        Path self = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI()); if (!Files.isRegularFile(self)) return null;
+        StringBuilder b = new StringBuilder(repo.toAbsolutePath().normalize() + "\n" + rules.fingerprint() + "\n" + Files.size(self) + " " + Files.getLastModifiedTime(self).toMillis() + "\n");
+        if (cp != null) for (String e : cp.split(java.io.File.pathSeparator)) {
+            if (e.isBlank()) continue; Path f = Path.of(e); if (Files.isDirectory(f)) return null;
+            b.append(f.getFileName()).append(' ').append(Files.exists(f) ? Files.size(f) : -1).append('\n');
+        }
+        return Extractor.sha(b + x.inputs());
+    }
+    private static boolean current(Path out, String inputs) throws Exception {
+        if (!Files.exists(out.resolve("graph.db")) || !Files.exists(out.resolve("report.md")) || !Files.isDirectory(out.resolve("flows"))) return false;
+        try (Store s = new Store(out.resolve("graph.db")); Stream<Path> f = Files.list(out.resolve("flows"))) {
+            if (s.outdated || !Store.info(s.db, "inputs").equals(List.of(inputs))) return false;
+            try (Statement q = s.db.createStatement(); ResultSet r = q.executeQuery("select count(*) from flow")) { return r.getLong(1) == f.filter(y -> y.toString().endsWith(".json")).count(); }
+        }
     }
 
     /** The running app is the truth: any endpoint it has that we lack is a miss. */

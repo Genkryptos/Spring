@@ -20,12 +20,14 @@ final class Model {
     }
     record Signal(String kind, String text, int line) {}
     record Call(String to, String owner, String name, String receiver, String via, String qualifier,
-                String arg0, Sure sure, String why, int line) {}
+                String arg0, Sure sure, String why, int line, String on) {        // on: "this" or "super" when the object calls itself
+        Call(String to, String owner, String name, String receiver, String via, String qualifier, String arg0, Sure sure, String why, int line) { this(to, owner, name, receiver, via, qualifier, arg0, sure, why, line, null); }
+    }
     record Edge(String from, String to, String type, Sure sure, String why, int line) {}
 
     static final class Type {
         String id, simple, file, kind, table, entity, beanName; int start, end;
-        boolean isAbstract, bean, primary, mapstruct, generated; String hash;
+        boolean isAbstract, bean, primary, mapstruct, generated, proto, builder; String hash;
         final List<Ann> anns = new ArrayList<>();
         final Set<String> supers = new LinkedHashSet<>();          // simple names, all levels
         final List<Signal> constraints = new ArrayList<>();
@@ -60,20 +62,25 @@ final class Model {
         final Map<String, String> sql = new HashMap<>();
         /** Methods that carry an entry annotation but whose class Spring never creates */
         final Map<String, String> notWired = new TreeMap<>();
+        /** Interface getters and setters that Lombok writes in an implementing class */
+        final Set<String> lombokImpls = new HashSet<>();
+        /** Project interfaces that some lambda or method reference implements */
+        final Set<String> lambdaTypes = new HashSet<>();
         final Set<String> warnings = new TreeSet<>();
         final Map<String, Field> fields = new TreeMap<>();
-        int secrets, files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
+        int secrets, failed, files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
         final List<String> unresolved = new ArrayList<>();
     }
     /** core = on the main path, not only reached through an optional binder or a library callback */
-    record Step(String method, int depth, Sure sure, String via, boolean core) {}
+    record Step(String method, int depth, Sure sure, String via, boolean core, String self) {}        // self: the class of the object it runs in, null if unknown
     record Exit(String kind, String op, String target, String method, int line, Sure sure) {}
     static final class Flow {
-        String id; String kind, trigger, entry; Sure sure = Sure.CERTAIN;
+        String id; String kind, trigger, entry; Sure sure = Sure.CERTAIN; final List<String> cut = new ArrayList<>();
         final List<Step> steps = new ArrayList<>();
         final List<Exit> exits = new ArrayList<>();
         final List<String> gaps = new ArrayList<>();
         final Set<String> triggers = new TreeSet<>();
+        final Map<String, Set<String>> many = new TreeMap<>();       // call and place, then its implementations
     }
     private Model() {}
 }

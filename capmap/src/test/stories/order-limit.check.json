@@ -1,0 +1,32 @@
+{
+  "story": "order-limit",
+  "criteria": [
+    {
+      "id": "AC1", "key": "4ac39c3d", "verdict": "Exists",
+      "reason": "Placing an order compares the amount with the customer's limit and refuses the order if it is higher.",
+      "flows": ["15b39f2853"],
+      "evidence": [{ "code": "shop.OrderService#place(Order)", "quote": "if (order.getCustomer().overLimit(order.getAmount())) {", "hash": "3583b2c38de0076b" }],
+      "review": { "by": "Test Reviewer", "verdict": "Exists", "conflict": false, "note": "Read the code." }
+    },
+    {
+      "id": "AC2", "key": "f44efccc", "verdict": "Extend",
+      "reason": "Cancelling an order sends a notification.",
+      "missing": "The message holds only the order id, not the reason.",
+      "flows": ["a86f818251"],
+      "evidence": [{ "code": "shop.OrderService#cancel(Long)", "line": 32, "quote": "notifier.send(\"cancelled \" + id);", "hash": "a58348d20586ed25" }],
+      "review": null
+    },
+    {
+      "id": "AC3", "key": "c275c5b7", "verdict": "No evidence found",
+      "reason": "No flow mentions gift cards or vouchers.",
+      "review": { "by": "Test Reviewer", "verdict": "New", "conflict": true, "note": "Only bank payment is allowed today." }
+    },
+    {
+      "id": "AC4", "key": "e6f4acd8", "verdict": "Can't tell",
+      "reason": "Placing an order calls TaxRule, but its implementation is not in this repo.",
+      "flows": ["15b39f2853"],
+      "evidence": [{ "code": "shop.OrderService#place(Order)", "line": 22, "quote": "taxRule.apply(copy);", "hash": "3583b2c38de0076b" }],
+      "review": null
+    }
+  ]
+}

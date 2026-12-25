@@ -1,0 +1,16 @@
+// Copies every library the main code is compiled and run with into capmap-out/libs.
+// Use: gradlew --init-script <this file> capmapLibs     It changes nothing in the build itself.
+allprojects { p ->
+    p.afterEvaluate {
+        if (p.plugins.hasPlugin('java')) p.tasks.create('capmapLibs') {
+            doLast {
+                def jars = [] as Set
+                ['compileClasspath', 'runtimeClasspath'].each { name ->
+                    def c = p.configurations.findByName(name)
+                    if (c != null) jars.addAll(c.incoming.artifactView { it.lenient(true) }.files.findAll { it.name.endsWith('.jar') && it.exists() })
+                }
+                p.copy { from jars; into new File(p.rootDir, 'capmap-out/libs'); duplicatesStrategy = 'exclude' }
+            }
+        }
+    }
+}

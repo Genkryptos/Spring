@@ -10,17 +10,17 @@ import java.util.stream.*;
  * Evidence that is wrong is rejected. Evidence whose code has changed since is loaded as STALE and is not proof.
  */
 final class Capabilities {
-    private record Evidence(String item, String code, int line, String quote, String hash) {}
+    record Evidence(String item, String code, int line, String quote, String hash) {}
     private record Capability(String id, String name, String description, String actor, List<String> flows, List<?> rules, List<?> effects, List<Evidence> evidence) {}
     /** line = where the quote is now. reason = null when the evidence still holds. */
-    private record Check(boolean changed, String reason, int line) {}
+    record Check(boolean changed, String reason, int line) {}
     static final class Invalid extends Exception { final List<String> problems; Invalid(List<String> p) { problems = p; } }
 
     private final Connection db;
     Capabilities(Connection db) { this.db = db; }
 
     /** Saves one file, or a whole folder. A folder replaces what is loaded, so deleted files disappear. Returns false if any file was rejected. */
-    boolean save(Path path) throws Exception {
+    boolean save(Path path, java.io.PrintStream out) throws Exception {
         boolean folder = Files.isDirectory(path); List<Path> files;
         if (folder) try (Stream<Path> s = Files.list(path)) { files = s.filter(f -> f.toString().endsWith(".json")).sorted().toList(); }
         else files = List.of(path);
@@ -32,14 +32,14 @@ final class Capabilities {
                 ids.add(c.id); store(c, checks);
                 List<String> old = checks.entrySet().stream().filter(e -> e.getValue().reason != null).map(e -> e.getKey().item + ": " + e.getValue().reason).toList();
                 if (!old.isEmpty()) stale++;
-                System.out.printf("%-9s %s  (%d rules, %d effects, %d flows)%n", old.isEmpty() ? "OK" : "STALE", c.id, c.rules.size(), c.effects.size(), c.flows.size());
-                old.forEach(x -> System.out.println("  - " + x));
+                out.printf("%-9s %s  (%d rules, %d effects, %d flows)%n", old.isEmpty() ? "OK" : "STALE", c.id, c.rules.size(), c.effects.size(), c.flows.size());
+                old.forEach(x -> out.println("  - " + x));
             } catch (Invalid e) {
-                rejected++; System.out.println("REJECTED  " + f + "  (not loaded)"); e.problems.forEach(x -> System.out.println("  - " + x));
+                rejected++; out.println("REJECTED  " + f + "  (not loaded)"); e.problems.forEach(x -> out.println("  - " + x));
             }
         }
-        if (folder && rejected == 0) for (String id : loaded()) if (!ids.contains(id)) { delete(id); System.out.println("REMOVED   " + id + "  (no file in " + path + ")"); }
-        System.out.printf("%n%d loaded, %d of them STALE, %d rejected%n", files.size() - rejected, stale, rejected);
+        if (folder && rejected == 0) for (String id : loaded()) if (!ids.contains(id)) { delete(id); out.println("REMOVED   " + id + "  (no file in " + path + ")"); }
+        out.printf("%n%d loaded, %d of them STALE, %d rejected%n", files.size() - rejected, stale, rejected);
         return rejected == 0;
     }
 
@@ -96,24 +96,27 @@ final class Capabilities {
             text(m, "text", at + ".", bad);
             List<?> l = list(m, "evidence", at + ".", bad);
             if (l.isEmpty()) bad.add(at + " has no evidence");
-            for (int j = 0; j < l.size(); j++) {
-                String e = at + ".evidence[" + j + "]";
-                if (!(l.get(j) instanceof Map<?, ?> v)) { bad.add(e + " must be an object with code, line, quote and hash"); continue; }
-                for (Object k : v.keySet()) if (!Set.of("code", "file", "line", "quote", "hash").contains(k)) bad.add(e + ": unknown key \"" + k + "\"");
-                String code = text(v, "code", e + ".", bad), quote = text(v, "quote", e + ".", bad), hash = text(v, "hash", e + ".", bad);
-                int line = v.get("line") instanceof Long n && n > 0 && n < Integer.MAX_VALUE ? n.intValue() : 0;
-                if (line == 0) bad.add(e + ".line must be a line number");
-                if (quote != null && quote.contains(Secrets.MASK)) bad.add(e + ": the quote contains a masked secret; quote a part of the code without it");
-                else if (quote != null && !longEnough(quote)) bad.add(e + ": the quote is too short to prove anything");
-                if (code != null && quote != null && hash != null && line > 0) out.add(new Evidence(e, code, line, quote, hash));
-            }
+            evidence(at, l, out, bad);
         }
     }
-    private static String text(Map<?, ?> m, String key, String at, List<String> bad) {
+    static void evidence(String at, List<?> l, List<Evidence> out, List<String> bad) {
+        for (int j = 0; j < l.size(); j++) {
+            String e = at + ".evidence[" + j + "]";
+            if (!(l.get(j) instanceof Map<?, ?> v)) { bad.add(e + " must be an object with code, quote and hash"); continue; }
+            for (Object k : v.keySet()) if (!Set.of("code", "file", "line", "quote", "hash").contains(k)) bad.add(e + ": unknown key \"" + k + "\"");
+            String code = text(v, "code", e + ".", bad), quote = text(v, "quote", e + ".", bad), hash = text(v, "hash", e + ".", bad);
+            int line = v.get("line") instanceof Long n && n > 0 && n < Integer.MAX_VALUE ? n.intValue() : 0;
+            if (line == 0 && v.containsKey("line")) bad.add(e + ".line must be a line number, or left out");
+            if (quote != null && quote.contains(Secrets.MASK)) bad.add(e + ": the quote contains a masked secret; quote a part of the code without it");
+            else if (quote != null && !longEnough(quote)) bad.add(e + ": the quote is too short to prove anything");
+            if (code != null && quote != null && hash != null) out.add(new Evidence(e, code, line, quote, hash));
+        }
+    }
+    static String text(Map<?, ?> m, String key, String at, List<String> bad) {
         if (m.get(key) instanceof String s && !s.isBlank()) return s;
         bad.add(at + key + " is missing or is not text"); return null;
     }
-    private static List<?> list(Map<?, ?> m, String key, String at, List<String> bad) {
+    static List<?> list(Map<?, ?> m, String key, String at, List<String> bad) {
         if (m.get(key) instanceof List<?> l) return l;
         bad.add(at + key + " is missing or is not a list"); return List.of();
     }
@@ -129,7 +132,7 @@ final class Capabilities {
         if (!bad.isEmpty()) throw new Invalid(bad);
         return out;
     }
-    private Check check(Evidence e, List<String> flows) throws SQLException {
+    Check check(Evidence e, List<String> flows) throws SQLException {
         String hash, source; int start;
         try (PreparedStatement q = db.prepareStatement("select hash,source,line_start from code_index where id=? and kind in ('METHOD','FIELD')")) {
             q.setString(1, e.code);
@@ -143,6 +146,8 @@ final class Capabilities {
         if (line < 0) return new Check(false, "the quote is not inside " + e.code + ": " + Extractor.oneLine(e.quote, 100), e.line);
         for (String f : flows) if (!column("select 1 from flow_step where flow_id=?1 and method_id=?2 union all select 1 from flow_field where flow_id=?1 and field_id=?2 limit 1", f, e.code).isEmpty())
             return new Check(false, null, line);
+        // the size limit may keep this method in one release and leave it out in the next; it still runs
+        for (String f : flows) if (!column("select 1 from flow_cut where flow_id=?1 and method=?2", f, Extractor.sha(e.code)).isEmpty()) return new Check(false, null, line);
         return new Check(false, e.code + " is not part of " + (flows.size() == 1 ? "flow " + flows.get(0) : "any listed flow"), e.line);
     }
     /**
@@ -195,7 +200,7 @@ final class Capabilities {
         run("delete from capability where id=?", id);
     }
     List<String> loaded() throws SQLException { return column("select id from capability order by id"); }
-    private boolean flowExists(String id) throws SQLException { return !column("select id from flow where id=?", id).isEmpty(); }
+    boolean flowExists(String id) throws SQLException { return !column("select id from flow where id=?", id).isEmpty(); }
     private void run(String sql, Object... args) throws SQLException {
         try (PreparedStatement q = db.prepareStatement(sql)) { for (int i = 0; i < args.length; i++) q.setObject(i + 1, args[i]); q.executeUpdate(); }
     }

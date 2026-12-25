@@ -18,7 +18,7 @@ final class Report {
                 Field d = p.fields.get(t.id + "#" + g.text().split(" ")[0]);
                 rules.add(map("kind", g.kind(), "text", t.simple + "." + g.text(), "evidence", evidence(d.id(), d.file(), g.line(), d.source(), d.start(), d.hash()), "confidence", s.sure()));
             }
-            if (m.accessor || m.init || m.ctor && m.signals.isEmpty()) continue;
+            if (!m.id.equals(f.entry) && (m.accessor || m.init || m.ctor && m.signals.isEmpty())) continue;
             Map<String, Object> x = map("method", m.label(), "code", m.id, "hash", m.hash, "depth", s.depth(), "file", m.file + ":" + m.start + "-" + m.end, "confidence", s.sure(), "via", s.via(),
                     "used_by_flows", fb.usedBy.get(m.id).size());
             x.put("source", m.source); steps.add(x);
@@ -26,6 +26,8 @@ final class Report {
         o.put("rules", rules);
         o.put("exits", f.exits.stream().map(x -> { Method m = p.methods.get(x.method());
             return map("kind", x.kind(), "op", x.op(), "target", x.target(), "evidence", evidence(m.id, m.file, x.line(), m.source, m.start, m.hash), "confidence", x.sure()); }).toList());
+        if (!f.cut.isEmpty()) o.put("left_out", f.cut.size() + " more methods, further away, may also run. They are not shown. Those in no other flow have a flow of kind PART; see triggers_flows.");
+        if (!f.many.isEmpty()) { Map<String, Object> l = new LinkedHashMap<>(); f.many.forEach((c, to) -> l.put(c, to.size() + " implementations, each a flow of kind HANDLER")); o.put("one_of_many", l); }
         if (!f.triggers.isEmpty()) o.put("triggers_flows", f.triggers);
         if (!f.gaps.isEmpty()) o.put("gaps", f.gaps);
         o.put("steps", steps);
@@ -49,11 +51,11 @@ final class Report {
         int total = p.callsCertain + p.callsPossible + p.callsLibraryMissing + p.callsUnresolved;
         b.append(String.format("%d files, %d types, %d methods, %d flows%n", p.files, p.types.size(), p.methods.values().stream().filter(m -> !m.init).count(), fb.flows.size()));
         b.append(String.format("Calls: %d total, %.1f%% resolved, %d possible, %d into missing libraries, %d unresolved%n", total,
-                total == 0 ? 100.0 : 100.0 * p.callsCertain / total, p.callsPossible, p.callsLibraryMissing, p.callsUnresolved));
+                total == 0 ? 100.0 : Math.floor(1000.0 * p.callsCertain / total) / 10, p.callsPossible, p.callsLibraryMissing, p.callsUnresolved));
         Map<Sure, Long> c = fb.flows.stream().collect(Collectors.groupingBy(f -> f.sure, TreeMap::new, Collectors.counting()));
         b.append("Flow confidence: ").append(c).append('\n');
         b.append("Not in any flow: "); b.append(fb.unreached().entrySet().stream().map(e -> e.getValue().size() + " " + e.getKey().toLowerCase().replace('_', ' ')).collect(Collectors.joining(", "))).append('\n');
-        b.append(String.format("Since last run: %d added, %d changed, %d removed methods%n", diff.get("added").size(), diff.get("changed").size(), diff.get("removed").size()));
+        if (diff.get("changed").size() + diff.get("removed").size() > 0 || diff.get("added").size() < p.methods.size()) b.append(String.format("Since last run: %d added, %d changed, %d removed methods%n", diff.get("added").size(), diff.get("changed").size(), diff.get("removed").size()));
         if (!p.notWired.isEmpty()) b.append("Not started by Spring: ").append(p.notWired.size()).append(" annotated method(s), see report.md\n");
         if (p.secrets > 0) b.append("Secrets masked: ").append(p.secrets).append('\n');
         for (String w : p.warnings) b.append("WARNING: ").append(w).append('\n');

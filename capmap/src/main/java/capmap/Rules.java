@@ -18,6 +18,9 @@ final class Rules {
         for (String k : standard.stringPropertyNames()) if (k.startsWith("secret.")) r.p.putIfAbsent(k, standard.getProperty(k));
         return r;
     }
+    /** Changes when any rule does. */
+    String fingerprint() { return Extractor.sha(new TreeMap<>(p).toString()); }
+    int number(String key, int standard) { return Integer.parseInt(p.getProperty(key, "" + standard).trim()); }
     Set<String> set(String key) {
         Set<String> s = new LinkedHashSet<>();
         for (String v : p.getProperty(key, "").split(",")) if (!v.isBlank()) s.add(v.trim());

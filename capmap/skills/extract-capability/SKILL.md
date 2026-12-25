@@ -12,7 +12,7 @@ capmap has already collected the facts. Your job is only to describe them. Do no
 
 ## Steps
 
-1. Read the flow file. If you only have an id, run `capmap flow <id>`. Use nothing but this file: do not open other source files and do not add what you know about similar systems.
+1. Read the flow file. If you only have an id, run `capmap flow <id>`. If it is too large to read whole, use a small script to pull out `rules`, `exits`, `gaps` and the steps you need. Use nothing but this file: do not open other source files and do not add what you know about similar systems.
 2. Look in `capabilities/` for a file whose `flows` already has this flow id. If there is one, refresh that file and keep its `id`. If another file describes the same feature through a different flow, stop and ask whether to add this flow to it.
 3. Write the capability file in the format below.
 4. Run `capmap save capabilities/<id>.json` and read the result:
@@ -21,7 +21,7 @@ capmap has already collected the facts. Your job is only to describe them. Do no
    - `STALE` right after writing: you copied a hash wrongly, or the flow file is older than the index. Copy it again from the flow file. Never type the hash from the error message.
 5. Tell the user what you wrote, and list anything from "Report, do not hide" below. A person reviews the file before it is committed.
 
-If `capmap` is not a command here, use `java -jar <path to capmap.jar>`. If it cannot be run at all, say that the file has not been checked.
+If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, or ask the user for it. If it cannot be run at all, say that the file has not been checked.
 
 ## Format
 
@@ -67,14 +67,14 @@ If `capmap` is not a command here, use `java -jar <path to capmap.jar>`. If it c
 - `actor`: who or what starts it. Use a role only if a security rule or the trigger shows it. For a schedule or message, use the system. If the flow does not show it, write `Unknown`.
 - `flows`: full flow ids.
 - `rules`: what is checked, refused or calculated. One rule per item.
-- `effects`: what changes or leaves the system. Usually one item per entry in the flow's `exits`.
+- `effects`: what changes or leaves the system. One item per entry in the flow's `exits` that writes, publishes or calls another system. A read is not an effect. If a step's `source` shows an effect that is not in `exits`, include it with that step as evidence.
 - All seven keys are required. `rules` or `effects` may be `[]`, but not both. Add no other keys.
 
 ## Evidence
 
 - For an item in the flow's `rules` or `exits`, copy its `evidence` object exactly: `code`, `line`, `quote` and `hash`. `file` may stay or go.
 - If that object has no `quote`, it cannot be used as evidence.
-- For something visible only in a step's `source`, such as a calculation, use that step's `code` and `hash`, and copy the quote character by character from `source`. For `line`, count from the first number in the step's `file`.
+- For something visible only in a step's `source`, such as a calculation, use that step's `code` and `hash`, and copy the quote character by character from `source`. `line` may be left out: capmap finds it from the quote.
 - Never shorten a quote with `...`, and never join two places into one quote. Use two evidence objects instead.
 - `[MASKED]` replaces a secret. Do not quote it, guess it or mention its value.
 
@@ -90,5 +90,7 @@ If `capmap` is not a command here, use `java -jar <path to capmap.jar>`. If it c
 Tell the user, in your reply and not in the file:
 
 - `confidence` is `POSSIBLE` or `UNRESOLVED`, for the flow or for an item you used. Several implementations could run, or something is unknown.
-- Everything in `gaps`: code that capmap could not follow. The capability may do more than the file says.
+- Everything in `gaps` (the key is missing if there are none): code that capmap could not follow. The capability may do more than the file says.
+- `left_out`: this flow was too large, so only the nearest and most certain steps are shown. Never say that it does not do something. What was left out is in flows of kind `PART` or in flows that start closer to it.
+- Calls in `one_of_many`: the flow runs one of several implementations and capmap cannot say which. Each is a flow of kind `HANDLER`, listed in `triggers_flows`. Do not claim that this flow does what one of them does; describe the handler as a capability of its own if it is worth one.
 - Flows in `triggers_flows`: they continue this feature and may belong in the same capability.

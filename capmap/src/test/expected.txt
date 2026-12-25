@@ -1,10 +1,14 @@
+88d229d6f5  EVENT     OrderCancelled                                POSSIBLE   DB WRITE JdbcTemplate: insert into REFUND values (1)
 fe1d9ede1b  EVENT     OrderCancelled                                POSSIBLE   DB WRITE JdbcTemplate: delete from SHIPMENT where order_id = ?
 a86f818251  HTTP      DELETE /api/orders/{id}                       POSSIBLE   DB WRITE ORDERS,EVENT PUBLISH OrderCancelled,EVENT PUBLISH ${orders.audit.topic}
+e6eea6eb5e  HTTP      GET /admin/open                               CERTAIN    -
 33a2450a74  HTTP      GET /legacy/orders                            POSSIBLE   DB READ ORDERS
 0aa582382a  HTTP      GET /orders                                   POSSIBLE   DB READ ORDERS
 13abccda76  HTTP      GET /ping                                     CERTAIN    -
 8ba29281b2  HTTP      HEAD /legacy/orders                           POSSIBLE   DB READ ORDERS
 2656885d8d  HTTP      HEAD /orders                                  POSSIBLE   DB READ ORDERS
+f1ea9ffafb  HTTP      POST /admin/orders/archive                    POSSIBLE   DB WRITE JdbcTemplate: insert into ARCHIVE select * from ORDERS
+6147dbe7c1  HTTP      POST /admin/rebuild                           POSSIBLE   DB WRITE JdbcTemplate: delete from REPORT
 15b39f2853  HTTP      POST /api/orders                              UNRESOLVED DB WRITE ORDERS,EVENT PUBLISH orders.created,HTTP CALL BankClient.debit
 cc72fcb0b7  HTTP      POST /login                                   CERTAIN    -
 a001df4b71  HTTP      POST /stock                                   CERTAIN    -
@@ -21,6 +25,9 @@ The annotation is there, but nothing creates the class as a bean. Usually switch
 
 ## Not in any flow and not explained
   "trigger": "OrderCancelled",
+      "method": "AdminController.refund",
+      "via": "entry",
+  "trigger": "OrderCancelled",
       "method": "Listeners.onCancelled",
       "via": "entry",
   "trigger": "DELETE /api/orders/{id}",
@@ -34,6 +41,9 @@ The annotation is there, but nothing creates the class as a bean. Usually switch
       "via": "CALLS: 2 implementations",
       "method": "EmailNotifier.send",
       "via": "CALLS: 2 implementations",
+  "trigger": "GET /admin/open",
+      "method": "AdminController.isOpen",
+      "via": "entry",
   "trigger": "GET /legacy/orders",
       "method": "OrderController.list",
       "via": "entry",
@@ -49,6 +59,12 @@ The annotation is there, but nothing creates the class as a bean. Usually switch
   "trigger": "HEAD /orders",
       "method": "OrderController.list",
       "via": "entry",
+  "trigger": "POST /admin/orders/archive",
+      "method": "AdminController.archive",
+      "via": "entry",
+  "trigger": "POST /admin/rebuild",
+      "method": "AdminController.rebuild",
+      "via": "entry",
   "trigger": "POST /api/orders",
       "text": "Order.amount Positive",
       "text": "if order.getCustomer().overLimit(order.getAmount()) -> throw IllegalStateException(\"Order is over the customer limit\")",
@@ -57,7 +73,7 @@ The annotation is there, but nothing creates the class as a bean. Usually switch
       "method": "OrderService.place",
       "via": "CALLS: resolved",
       "method": "Customer.overLimit",
-      "via": "CALLS: resolved through a Lombok getter",
+      "via": "CALLS: resolved",
       "method": "DiscountPricing.price",
       "via": "CALLS: @Primary",
       "method": "CardGateway.charge",
