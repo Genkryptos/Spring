@@ -2,7 +2,7 @@
 
 Maps what a Java codebase does: every entry point, the code it runs, the business rules on the way, and where it ends (database, event, HTTP call, cache).
 
-Phase 1 is the code index. It uses no AI, so the same code always gives the same result. Phase 2 adds capabilities: descriptions in business words, written by an AI assistant (GitHub Copilot or Claude Code), checked against the code by capmap and reviewed by a person. Phase 3 checks a story against both: what exists, what to extend and what was not found.
+Phase 1 is the code index. It uses no AI, so the same code always gives the same result. Phase 2 adds capabilities: descriptions in business words, written by an AI assistant, checked against the code by capmap and reviewed by a person. Phase 3 checks a story against both: what exists, what to extend and what was not found.
 
 ## Quick start, with Claude Code or GitHub Copilot
 
@@ -36,14 +36,13 @@ java -jar target/capmap.jar flows
 java -jar target/capmap.jar flow 7f50305a53
 java -jar target/capmap.jar search transfer limit
 java -jar target/capmap.jar save capabilities/
-java -jar target/capmap.jar match story.json
-java -jar target/capmap.jar report checks/story.check.json
+java -jar target/capmap.jar report checks/story.check.json story.json
 ```
 
 Results go to `capmap-out/`:
 
 - `report.md`: all flows, unexplained code, unresolved calls
-- `flows/*.json`: one file per flow with rules, exits and source, ready to give to Copilot or Claude Code
+- `flows/*.json`: one file per flow with rules, exits and source, ready to give to an AI assistant
 - `graph.db`: SQLite with `code_index`, `code_edge`, `flow`, `flow_step`, `flow_exit`, `signal`, and a copy of the saved capabilities
 
 ## Get accurate results
@@ -77,7 +76,7 @@ An id such as `7f50305a53` comes from the flow's kind, trigger and entry method,
 
 ## Capabilities
 
-A capability file describes one feature and quotes the code that proves it. `skills/extract-capability` teaches an AI assistant to write one from a flow file, and `skills/check-story` to check a story. They are the same for GitHub Copilot and Claude Code, and both read this folder, so install them once (see Quick start).
+A capability file describes one feature and quotes the code that proves it. `skills/extract-capability` teaches an AI assistant to write one from a flow file, and `skills/check-story` to check a story. They work with any AI model: plain instructions that need only a tool that can search files, write a file and run a command. GitHub Copilot and Claude Code both find them in `.claude/skills`, so install them once (see Quick start). In another tool, tell the model to read and follow `.claude/skills/check-story/SKILL.md`.
 
 Ask in plain words, such as "check story.json against the code". In Claude Code you can also type `/check-story story.json`. Do not copy the skills to `.github/skills` as well, or Copilot sees them twice.
 
@@ -110,50 +109,94 @@ Keep the files in Git, in `capabilities/`, in the same private repository as the
 
 `capmap index` checks loaded capabilities again and lists stale ones on screen and in `report.md`. Spacing is ignored, so moving or reformatting code does not make evidence stale, and `save` corrects the line number in its copy.
 
-Evidence can point to a method, `shop.OrderService#place(Order)`, or to a field with validation annotations, `shop.Order#amount`. Only that code is watched: a change in another method it calls does not make it stale.
+Evidence in a capability can point to a method, `shop.OrderService#place(Order)`, or to a field with validation annotations, `shop.Order#amount`. Only that code is watched: a change in another method it calls does not make it stale.
 
 ## Check a story
 
-```
-capmap match story.json                      find candidates for each acceptance criterion
-capmap report checks/story.check.json        check the verdicts and write the report
-```
+The `check-story` skill does this with an AI assistant:
 
-The `check-story` skill does the steps in between. They can also be done by hand:
-
-1. `match` reads criteria that are already split. capmap does not split stories. `title` is optional, but its words help the search:
+1. It reads criteria that are already split. capmap does not split stories:
 
    ```json
    { "title": "Voucher rules", "criteria": [{ "id": "AC1", "text": "A shopper can claim a voucher." }] }
    ```
 
-2. Choose code words for each criterion in `capmap-out/stories/<story>.words.json`, such as `{"AC1": ["coupon", "limit"]}`, and run `match` again. This step matters: on macrozheng/mall the right flow was in the top 5 for 7 of 18 criteria without code words, and 18 of 18 with them. The same person wrote the criteria and the words, so expect less on your own code.
-3. Judge each criterion in `checks/<story>.check.json`. `skills/check-story/SKILL.md` has the format.
+2. The assistant searches the repository freely and judges what each criterion asks for in `checks/<story>.check.json`. `skills/check-story/SKILL.md` has the format.
+3. `capmap report checks/<story>.check.json <story file>` checks every quote and writes the report.
 4. A person reads the report, opens the quoted code and fills in `review`. Then run `report` again.
 
-| Verdict | Rule that `report` enforces |
-|---|---|
-| `Exists` | has evidence, and nothing is missing |
-| `Extend` | has evidence, and says what is missing |
-| `No evidence found` | was searched with code words, and has no evidence |
-| `Can't tell` | says why |
-| `New` | only in a person's `review` |
+A quote can come from any text file of the repository: Java, SQL, settings, XML, scripts. Give `file`, `quote` and, if the quote occurs more than once, `line`. `report` adds the `key` of the criterion and a `hash` of the code to the check file, so commit that file. The hash decides when a verdict becomes stale:
 
-Evidence is checked as in `save`. If the code has changed, the criterion becomes `Can't tell` and `STALE`, even if a person had confirmed it. If the wording of a criterion changes, it must be judged again. `conflict` in a review marks a criterion that contradicts what the code does on purpose today.
+| Quote from | Stale when |
+|---|---|
+| a Java method or validated field | that method or field changes. `report` adds its name as `code` |
+| `.properties` or YAML | the quoted setting, or a YAML key above it, changes |
+| any other file | anything in the file changes |
+
+Not counted as evidence: documentation, test code, build output, the story and check files, `capabilities/`, files outside the repository, and quotes that contain a secret. Quotes are checked against the files as they are now, but `code` against the index, so run `capmap index` first.
+
+`report` shows where the words in `searched` occur in the application, so that the reviewer can judge the search.
+
+`capmap match <story file>` is optional. It suggests flows for each criterion. It needs code words to be useful, in `capmap-out/stories/<story>.words.json`, such as `{"AC1": ["coupon", "limit"]}`. In a comparison on two open source projects, AI assistants found the answers just as well by searching freely.
+
+`report` records; it does not refuse. It always writes the report, with everything that was said, and adds a remark where something does not hold:
+
+| What it finds | What the report shows |
+|---|---|
+| `Exists` or `Extend`, but no quote that is really in the code | the verdict, marked `not proven`, and why |
+| `Exists`, but one of its demands has no quote that holds | the same, and which demand it is |
+| `limits` on something that exists | `Exists`, with limits, and the list of them |
+| a `verdict` that does not follow from the `demands` | the verdict that follows, with a remark |
+| the quoted code changed | `Can't tell`, `STALE`, even if a person had confirmed it |
+| the wording of the criterion changed | `Can't tell`, `Story changed` |
+| no verdict for a criterion | `Not judged` |
+| `New` from the assistant | `No evidence found`; only a person can say `New`, in `review` |
+| evidence added after a review | the review stands, with a remark that the person may not have seen it |
+| `Extend` without `missing`, `No evidence found` without `searched` | the verdict, with a remark |
+
+### Demands and limits
+
+The assistant does not give a verdict for a whole criterion. It lists the demands in it, says for each one whether the code meets it, with a quote, and `report` adds them up:
+
+| `met` | Verdict |
+|---|---|
+| all `yes` | `Exists` |
+| any `partly`, or `yes` next to `no` | `Extend` |
+| all `no` | `No evidence found` |
+| anything else, with `can't see` | `Can't tell` |
+
+A condition that the criterion does not mention, such as "only if archiving is switched on", goes in `limits`. It does not lower the verdict: the report says `Exists`, with limits, and a person decides whether that is good enough. A check file with a `verdict` and no `demands` still works.
+
+### Two runs
+
+An AI model can answer differently the next time. If a second, independent run is recorded in `checks/<story>.second.check.json`, in the same format, `report` reads both and marks each criterion as `both runs agree` or `runs disagree`, and lists the ones to check first. The verdicts shown stay those of the first run, and reviews go in the first file only. Without a second file nothing changes.
+
+Agreement is a hint about where to look, not proof: two runs can make the same mistake. In a small test (32 criteria, one model, two runs), 20 of the 21 verdicts that agreed were right, and 3 of the 11 first verdicts that did not. A second run costs as much as the first.
+
+It stops only if a file cannot be read, or if there is no index or story to work with. `conflict` in a review marks a criterion that contradicts what the code does on purpose today.
 
 capmap cannot tell who filled in `review`. Look at the Git history of the check file if that matters.
 
-The story is not stored in `graph.db`, but the match file and the report in `capmap-out/stories/` contain the text of its criteria. Do not commit `capmap-out/`.
+The story is not stored in `graph.db`, but the files in `capmap-out/stories/` contain the text of its criteria. Do not commit `capmap-out/`.
 
 ## Secrets
 
 Secret values in Java code become `[MASKED]` before the code is read, so they do not reach the flow files, `report.md` or `graph.db`. What counts as a secret is set by the `secret.*` rules: variables, setters, keys and method parameters with names such as password, and known shapes such as JWTs, private keys and passwords in URLs.
 
-This is a safety net, not a guarantee. A secret in a variable with an ordinary name, such as `x = "hunter2"` or `encoder.encode("hunter2")`, is not found. Check the first flow files of a new repository before sharing them. Because hashes are made after masking, changing only a secret's value does not make evidence stale.
+This is a safety net, not a guarantee. A secret in a variable with an ordinary name, such as `x = "hunter2"` or `encoder.encode("hunter2")`, is not found. Check the first flow files of a new repository before sharing them. In files other than Java, capmap goes by the name of the setting, tag or column next to the value, so `insert into users values ('x', 'hunter2')` in an SQL script is not recognised. Because hashes are made after masking, changing only a secret's value does not make evidence stale.
 
 ## Entry points Spring never starts
 
 A method with `@Scheduled`, `@GetMapping` and so on is a flow only if Spring creates its class: through an annotation such as `@Component`, a project annotation built on one, a `@Bean` method, or `@Import`. Others are listed in `report.md`, so switched-off code is not mistaken for a working feature.
+
+## Code in no flow
+
+`report.md` lists code that nothing seems to run. It is dead code, or something the rules do not know, so check before you delete it. Not in that list, because it does run (`reached` in `code_index` says which it is):
+
+- `OUTSIDE_FLOWS`: what a constructor, a constant or a static block calls, and what a library then calls on an object made there
+- `LIBRARY_CALLBACK`: methods a library calls, because they implement its interface or have an annotation such as `@PrePersist` (`callback.annotations` in the rules file)
+
+Pass the libraries with `--classpath`. Without them, capmap can only guess which methods a library calls.
 
 ## Business rules
 
@@ -172,8 +215,8 @@ Framework knowledge is in `src/main/resources/spring.properties`. Copy it, edit 
 ## Not covered yet
 
 - Spring XML, BPMN/Camunda, Struts, EJB, JAX-RS and Kotlin: detected and reported as warnings
-- Aspects: detected, not applied to flows
-- Stored procedure bodies, reflection, and `@Profile`/conditional beans (all candidates are kept as POSSIBLE)
+- Aspects: the advice is a flow of its own, not linked to the methods it runs around
+- Flows leave out stored procedure bodies (a story can quote them), reflection, and `@Profile`/conditional beans (all candidates are kept as POSSIBLE)
 - Custom annotations built on top of `@GetMapping` and similar: add them to the rules file. Their path is read only from their own arguments
 - Functional routes (`RouterFunction`)
 - Lombok is recognised by name for getters, setters, builders and loggers

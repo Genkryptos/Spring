@@ -1,0 +1,9 @@
+{
+  "title": "Order archive",
+  "criteria": [
+    { "id": "AC1", "text": "A cancelled order keeps the status CANCELLED." },
+    { "id": "AC2", "text": "Cancelled orders are moved to an archive after 90 days." },
+    { "id": "AC3", "text": "Archived orders can be restored." },
+    { "id": "AC4", "text": "An order can be paid with a gift card." }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "story": "order-archive",
+  "criteria": [
+    {
+      "id": "AC1", "verdict": "Exists",
+      "reason": "The query behind cancelling sets the status.",
+      "evidence": [{ "file": "src/main/java/shop/OrderRepository.java", "quote": "update Order o set o.status = 'CANCELLED' where o.id = ?1" }],
+      "review": null
+    },
+    {
+      "id": "AC2", "verdict": "Exists",
+      "reason": "A database function moves them, and the setting says 90 days.",
+      "evidence": [
+        { "file": "src/main/resources/db/functions.sql", "quote": "INSERT INTO order_archive SELECT * FROM orders\n    WHERE status = 'CANCELLED'" },
+        { "file": "src/main/resources/application.yml", "line": 7, "quote": "enabled: true" },
+        { "file": "src/main/resources/application.yml", "quote": "after-days: 90" }
+      ],
+      "review": null
+    },
+    {
+      "id": "AC3", "verdict": "Extend",
+      "reason": "Orders are archived, but nothing brings them back.",
+      "missing": "A way to move an order from order_archive back to orders.",
+      "evidence": [{ "file": "src/main/resources/db/functions.sql", "line": 7, "quote": "DELETE FROM orders WHERE status = 'CANCELLED'" }],
+      "searched": ["restore", "order archive"],
+      "review": null
+    },
+    {
+      "id": "AC4", "verdict": "No evidence found",
+      "reason": "Nothing in the application mentions gift cards or vouchers.",
+      "searched": ["gift card", "voucher"],
+      "review": null
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<settings>
+  <property name="db.password" value="FAKE-attribute"/>
+  <password>FAKE-tag</password>
+  <currency>EUR</currency>
+</settings>

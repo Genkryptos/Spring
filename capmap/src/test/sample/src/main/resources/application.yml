@@ -1,0 +1,17 @@
+app:
+  orders:
+    retry:
+      enabled: true
+      max-attempts: 3
+    archive:
+      enabled: true
+      after-days: 90
+  mail:
+    password: "FAKE yaml secret"
+    token: ${MAIL_TOKEN:FAKE-default}
+    api-keys:
+      - FAKE-listed
+    private-key: |
+      FAKE-block
+      FAKE-block-2
+    token-timeout: 900

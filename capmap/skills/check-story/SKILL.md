@@ -6,108 +6,137 @@ description: Checks a BRD or user story against the code, using capmap. For each
 # Check a story against the code
 
 Input: a JSON file with acceptance criteria that are already split: `{"title": "...", "criteria": [{"id": "AC1", "text": "..."}]}`.
-Output: a check file that `capmap report` accepts, and the report it writes.
+Output: a check file, and the report that `capmap report` writes from it.
 
-You propose. A person confirms every verdict. Never say that a feature is new or does not exist: say that no evidence was found.
+These steps are for any AI model or tool. They need only reading files, searching, writing a file and running a command.
 
-If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, or ask the user for it. `<out>` below is `capmap-out`.
+You propose and capmap records. Nothing here stops the user: a gap or a doubt goes into the report, not in their way. A person confirms every verdict. Never say that a feature is new or does not exist: say that no evidence was found.
 
-## 1. Read the criteria
+If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, or ask the user for it.
 
-Run `capmap match <story file>`. Do not split, merge or reword the criteria. If the file is not in this format, stop and tell the user.
+## 1. Get ready
 
-`<story>` below is the name in the last line of the output: `<out>/stories/<story>.match.json`.
+1. Read the story file. Do not split, merge or reword the criteria. If they are separate but in another format, copy them word for word into a new file in this format and say so. If they are not separate yet, ask the user.
+2. Run `capmap index` as the `releaseinit` skill does, normally `capmap index . --classpath "capmap-out/libs/*"`. It takes seconds if nothing changed. If there is no `capmap-out/` yet, run `capmap index .` yourself, make sure `capmap-out/` is in `.gitignore`, and mention that `releaseinit` gives a fuller index. If this project has its own rules file, pass it with `--rules` here and to `capmap report`, which says so if it is missing.
+3. If `capabilities/` has files, read those that fit the story. They say in business words what the code does, and where. Run `capmap save capabilities/` first: it marks those that are out of date as `STALE`. Do not rely on them.
 
-## 2. Choose code words
+## 2. Search the code
 
-A story and the code rarely use the same words, so a search with the story's own words mostly misses.
+Search the whole repository freely with your own tools. A story and the code rarely use the same words, so for each criterion search for the thing, the action and the rule under the names a developer would choose, and for one or two other names. Follow the calls from what you find to the line that decides.
 
-1. Run `capmap flows` and read the triggers and table names. They show the words this code uses.
-2. For each criterion choose 2 to 5 words: the thing, the action, and the rule if there is one. For "A shopper cannot claim the same voucher too often" the words might be `coupon`, `receive`, `limit`.
-3. Prefer words you saw in the output. If the thing is not there at all, use the words a developer would most likely choose, including one or two other names for it. Do not swap in the name of a different feature just to get a result.
-4. Write `<out>/stories/<story>.words.json`:
+That line is often not in Java. Look also in SQL scripts, stored procedures and migrations, `@Query` texts, mapper XML, `application.yml` and other settings, templates and scheduled jobs.
 
-```json
-{ "AC1": ["coupon", "receive", "limit"], "AC2": ["coupon", "expire"] }
-```
+capmap can help when a search leads nowhere. None of this is needed:
 
-5. Run `capmap match <story file>` again. If the results for a criterion do not fit it, change its words and try again, three times at most.
+- `capmap flows` lists every entry point: endpoints, listeners, jobs. `capmap flow <id>` shows all code behind one, with its rules and exits.
+- `capmap search <words>` finds methods and the flows that use them.
+- `capmap match <story file>` suggests flows for each criterion. A score is a hint, never proof. It works better with code words in `capmap-out/stories/<story>.words.json`, such as `{"AC1": ["coupon", "limit"]}`.
 
-## 3. Judge each criterion
+## 3. Judge each demand
 
-The match and flow files can be too large to read whole. Use a small script or a search to pull out what you need: a candidate has `flow`, `trigger`, `file` and `places`; in `places`, `rules` and `exits` the object to copy is under `evidence`; a flow file has `rules`, `exits`, `gaps` and `steps`, and each step has `method`, `code`, `hash`, `file` and `source`. You may also search the repository's own source to find the right method, but take the evidence from the flow file.
+Do not give a verdict for the whole criterion. Split it into its demands, judge each one alone, and capmap adds them up.
 
-For each criterion read the flow files (`file`) of the candidates that could fit, not just the highest score. Look at the best candidates of the other criteria too: criteria of one story often meet in the same flow, and the search may have found it for only one of them. Also open any flow whose trigger in `capmap flows` names the thing, even if it is not a candidate: very large flows can push a small one out of the top five. A score is a hint, never proof. If a candidate has `capabilities`, use them to understand the flow; one marked `STALE` may be out of date.
+A demand is one thing the criterion asks for: who, what, under which condition, with which result. Most criteria have one to three. Use the words of the criterion and add nothing. What the criterion takes for granted is not a demand: in "when an alarm is assigned, the user gets an e-mail", the demand is the e-mail.
 
-Split the criterion into its separate demands: who, what, under which condition, with which result. Look for each one in the code.
-
-| Verdict | When | Needs |
+| `met` | When | Needs |
 |---|---|---|
-| `Exists` | every demand is met by code you can quote | evidence |
-| `Extend` | some demands are met, or the feature is there but behaves differently | evidence for what is there, and `missing` |
-| `No evidence found` | no candidate does this, after a search with code words | what you looked for, in `reason` |
-| `Can't tell` | the answer lies in something capmap could not follow, or the criterion is too vague to test | why, in `reason` |
+| `yes` | the code does this | `evidence` |
+| `partly` | the code does something else than asked, such as a limit of 5 instead of 3, or does it in some of the places it must | `evidence`, and the difference in `note` |
+| `no` | nothing does this, after a real search | the words you searched for, in `searched` |
+| `can't see` | the code points to something outside this repository, or the demand is too vague to test | what points there, in `note` |
 
-- Code that contradicts the criterion, such as a limit of 5 where the story says 3, is `Extend`. Say both values in `missing`.
-- A condition or restriction the code does not apply to an action it already has is `Extend`: quote the action.
-- A rule that must hold everywhere ("all endpoints", "never negative") is `Exists` only if you looked at every flow it covers. If some do not apply it, that is `Extend`: quote one that does, and name the others in `missing`.
-- An extra result that is nowhere, such as an e-mail after an action that exists, is `No evidence found`. Name the flow it would belong to in `reason`.
-- Use `Can't tell`, not `No evidence found`, if a flow that fits has `confidence` `UNRESOLVED` and its `gaps` could hide the answer, or if a rule may be in SQL you cannot see, a stored procedure, a process engine or an aspect.
-- A flow can go on in another one. If it has `left_out` or `one_of_many`, look at the flows in its `triggers_flows` as well (kinds `PART` and `HANDLER`) before you say `No evidence found`. An exit with `op` `CALL` runs a function inside the database: what that does is not in the code, so say so.
-- A screen, a text or a speed that the story asks for is not visible in backend code. That is `Can't tell`.
-- If the criterion says "this" or "the attribute" without naming it, take the meaning from the story's title and its other criteria. If only one reading fits, judge that and say so in `reason`. If not, use `Can't tell` and name the question to ask the author.
-- When you hesitate between two verdicts, choose the more cautious one and explain. From most to least cautious: `Can't tell`, `No evidence found`, `Extend`, `Exists`.
-- Class, method and table names are hints. A method called `checkLimit` with an empty body checks nothing. Before you say a rule is not enforced, search the whole flow file for its message or field: it may be enforced in a second place.
+**Limits.** Code often does what is asked, but only if something is switched on or set up, or not in some special mode, or with a side effect. If the criterion does not mention that, the demand is still met: answer `yes` and write the condition in `limits`. The reviewer sees it and decides. To tell a limit from a gap, ask: can someone use the system, set up in a way the code already supports, and see the demand happen as it is written?
+
+- Yes: `yes`, and the condition goes in `limits`.
+- No, code would have to be written first: `partly` or `no`. Never hide this in `limits`.
+- The criterion says or means "only", "all", "every", "never" or "must not": every place counts. One place in this repository that breaks the rule makes it `partly`. Quote a place that follows the rule, or the one that breaks it, and name the others in `note`.
+
+A limit is worth writing only if a reviewer could read it and say "then it is not good enough". Leave out what holds for most features of the system, such as a login, the usual admin right for that kind of data, access for service accounts or a common start of the path, and leave out how the code does it. Most criteria have no limit.
+
+What else you would improve, such as a missing test, a missing null check or better wording, is neither a gap nor a limit. Leave it out.
+
+More on judging:
+
+- Use `can't see` for something outside this repository only if the code points to it: a call to another service or a library, a database function without its script, a process that is started. That the feature might be somewhere else is true of everything that is missing, so without such a place the answer is `no`.
+- A screen, a text or a speed is not visible in backend code. Judge the data or the rule behind it if that is here, and say in `limits` what you could not see. If the demand is about nothing else, answer `can't see`.
+- If the criterion says "this" or "the attribute" without naming it, take the meaning from the story's title and its other criteria. If a word can mean two things, take the reading the title and the code support, and name the other one in `limits`.
+- Class, method and table names are hints. A method called `checkLimit` with an empty body checks nothing. Before you say a rule is not enforced, search the repository for its message or field: it may be enforced in a second place. Comments, documentation and tests say what code should do; they are not evidence.
+- Code that nothing calls does nothing. Find what runs it: an endpoint, a listener, a job, a trigger.
+
+capmap adds up: all `yes` is `Exists`. Any `partly`, or `yes` next to `no`, is `Extend`. All `no` is `No evidence found`. The rest is `Can't tell`.
 
 ## 4. Write the check file
 
-Write `checks/<story>.check.json`:
+Write `checks/<story>.check.json`. `<story>` is the name of the story file without `.json`, in lower case with hyphens.
 
 ```json
 {
-  "story": "order-limit",
+  "story": "order-archive",
+  "judged_by": "the model or tool you are",
   "criteria": [
     {
       "id": "AC1",
-      "key": "0c4f1f7e",
-      "verdict": "Exists",
-      "reason": "Placing an order compares the amount with the customer's limit and refuses the order if it is higher.",
-      "flows": ["15b39f2853"],
-      "evidence": [
-        {
-          "code": "shop.OrderService#place(Order)",
-          "line": 17,
-          "quote": "if (order.getCustomer().overLimit(order.getAmount())) {",
-          "hash": "3583b2c38de0076b"
-        }
+      "reason": "A database function moves cancelled orders to an archive, but after 90 days.",
+      "demands": [
+        { "demand": "cancelled orders are moved to an archive", "met": "yes",
+          "evidence": [{ "file": "src/main/resources/db/functions.sql", "line": 5, "quote": "INSERT INTO order_archive SELECT * FROM orders" }] },
+        { "demand": "after 60 days", "met": "partly", "note": "It is 90 days.",
+          "evidence": [{ "file": "src/main/resources/application.yml", "line": 8, "quote": "after-days: 90" }] }
       ],
+      "limits": ["Only if archive.enabled is true."],
+      "review": null
+    },
+    {
+      "id": "AC2",
+      "reason": "Nothing mentions gift cards. Paying is in PaymentGateway, which only knows cards.",
+      "demands": [{ "demand": "an order can be paid with a gift card", "met": "no" }],
+      "searched": ["gift card", "voucher", "store credit"],
       "review": null
     }
   ]
 }
 ```
 
-- One entry for every criterion in the match file. Copy `id` and `key` from it.
-- `missing` is for what the code does not do yet. Required for `Extend`, not allowed for `Exists`. Leave it out otherwise.
-- `flows` are full flow ids. Leave `flows` and `evidence` out if there are none.
-- Copy each evidence object from `places` in the match file, or from `rules` or `exits` in the flow file: `code`, `line`, `quote` and `hash`. For code seen only in a step's `source`, use that step's `code` and `hash` and copy the quote character by character. Never shorten a quote with `...` and never quote `[MASKED]`.
-- `line` may be left out: capmap finds it from the quote.
-- `review` is always `null` for a criterion you judge. Only a person fills it in. If the file already has reviews, keep every one whose criterion and verdict you do not change, and tell the user about any you had to clear.
+- `judged_by` is optional: your name and version if you know them. Do not guess.
+- One entry for every criterion of the story. One that is left out is recorded as not judged.
+- No `verdict`: capmap works it out from `demands`. Older files have a `verdict` and `missing` instead; those still work.
+- `limits` is optional. One short sentence each.
+- `evidence`: `file` is the path from the root of the repository. Copy `quote` character by character, at least 8 letters or signs, never shortened with `...`. Quote the few lines that decide, one entry for each place, and stay inside one method. Give `line` too; capmap corrects it.
+- Never quote a password, key or other secret, and do not write one in `reason`.
+- With `no`, `evidence` is optional and shows the nearest code, so that the reviewer can rule it out.
+- `searched` lists the words you really searched for. capmap searches again and shows the reviewer where each one occurs.
+- `flows`, a list of full ids from `capmap flows`, is optional. Add it if you know the entry point.
+- Do not write `key`, `hash` or `code`: capmap adds them. If the file has them already, leave them out of what you judge again, and keep the others.
+- `review` is always `null` for a criterion you judge. Only a person fills it in. If the file already has reviews, keep every one whose criterion, verdict and evidence you do not change, and tell the user about any you had to clear.
 
-## 5. Make the report
+## 5. A second, independent run
 
-Run `capmap report checks/<story>.check.json`.
+Two runs that disagree show the reviewer where to look first. The second run goes in `checks/<story>.second.check.json`, in the same format, and `capmap report` finds it there by itself.
 
-The last line of its output says where the report is.
+It is worth something only if it does not know the first. If your tool can start a separate agent that does not see this conversation, start one, at the same time as your own search if possible, and tell it only this:
 
-- `REJECTED`: fix each listed problem from the match and flow files, then run it again. If you cannot find valid evidence after two tries, lower the verdict. Never change a quote just to make it pass.
-- `STALE`: the code changed after the evidence was copied. Judge that criterion again.
+> Read `.claude/skills/check-story/SKILL.md`. Do steps 2 to 4 for `<story file>`, as the second run. Write `checks/<story>.second.check.json`. Do not open any other file in `checks/`, and do not run `capmap report`.
 
-Then tell the user where the report is, the verdict for each criterion in one line, and which ones most need their eye. Ask them to review.
+Another model is even better, since it makes other mistakes. If you cannot start one, or the user wants it quick or cheap, go on without: a second run costs as much as the first. Say that a new chat can add it later, with the words above. Never write the second file yourself, copy it from the first, or change either one to make them agree.
+
+If you are asked to do the second run, do just what the text above says and stop.
+
+## 6. Make the report
+
+Run `capmap report checks/<story>.check.json <story file>`.
+
+It always writes the report, adds the hashes to the check file, and says where the report is. What it could not confirm is in there as a remark, and an `Exists` or `Extend` without a quote that holds is shown as `not proven`. `Exists` needs one for every demand.
+
+- Remarks: correct what you got wrong, such as a path or a quote, and run it again, once. Leave the rest as it is; the reviewer sees it. Never change a quote or a verdict just to make a remark go away.
+- `runs disagree`: leave both files as they are. Tell the user which criteria these are and what each run says. A person decides.
+- `STALE`: the code changed after the criterion was judged. Judge it again, and leave out the old `hash` and `code`.
+- The report says that nothing was found that runs this code: check that something does. If not, the feature is not there.
+
+Then tell the user where the report is, the verdict for each criterion in one line, what is not proven, and which ones most need their eye: first those where the runs disagree, then those that exist only `with limits`. Ask them to review.
 
 ## Review, by a person
 
-The reviewer reads the report, opens the quoted code, and fills in `review` in the check file:
+The reviewer reads the report, opens the quoted code, fills in `review` in the check file, and runs the same `capmap report` command again:
 
 ```json
 "review": { "by": "Their name", "verdict": "Exists", "conflict": false, "note": "Checked with the billing team." }

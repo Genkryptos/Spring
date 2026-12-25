@@ -82,6 +82,6 @@ Flows:
 ## What this check cannot see
 
 - A search finds only what it is asked for. "No evidence found" is not proof that a feature does not exist.
-- Rules inside MyBatis XML, stored procedures and aspects are not read.
+- Flows leave out MyBatis XML, stored procedures and aspects. A quote from such a file is checked, but not whether it runs.
 - 18 library packages are not on the classpath, so some calls cannot be confirmed. Pass --classpath (see README).
 - Lombok is used. Generated getters, setters, builders and loggers are recognised by name; other Lombok features are not.

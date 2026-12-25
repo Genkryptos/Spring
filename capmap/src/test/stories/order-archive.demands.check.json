@@ -1,0 +1,38 @@
+{
+  "story": "order-archive",
+  "criteria": [
+    {
+      "id": "AC1",
+      "reason": "The query behind cancelling sets the status.",
+      "demands": [{ "demand": "a cancelled order gets the status CANCELLED", "met": "yes", "evidence": [{ "file": "src/main/java/shop/OrderRepository.java", "quote": "set o.status = 'CANCELLED'" }] }],
+      "review": null
+    },
+    {
+      "id": "AC2",
+      "reason": "A database function moves them, and the setting says 90 days.",
+      "demands": [
+        { "demand": "cancelled orders are moved to an archive", "met": "yes", "evidence": [{ "file": "src/main/resources/db/functions.sql", "quote": "INSERT INTO order_archive SELECT * FROM orders" }] },
+        { "demand": "after 90 days", "met": "yes", "evidence": [{ "file": "src/main/resources/application.yml", "quote": "after-days: 90" }] }
+      ],
+      "limits": ["Only if archive.enabled is true."],
+      "review": null
+    },
+    {
+      "id": "AC3",
+      "reason": "Orders are archived, but nothing brings them back.",
+      "demands": [
+        { "demand": "orders are archived", "met": "yes", "evidence": [{ "file": "src/main/resources/db/functions.sql", "quote": "DELETE FROM orders WHERE status = 'CANCELLED'" }] },
+        { "demand": "they can be restored", "met": "no", "note": "Nothing reads order_archive." }
+      ],
+      "searched": ["restore"],
+      "review": null
+    },
+    {
+      "id": "AC4",
+      "reason": "Nothing in the application mentions gift cards or vouchers.",
+      "demands": [{ "demand": "an order can be paid with a gift card", "met": "no" }],
+      "searched": ["gift card", "voucher"],
+      "review": null
+    }
+  ]
+}

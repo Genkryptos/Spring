@@ -17,8 +17,8 @@ public final class Main {
           capmap save <file|folder> check capability JSON and load it; a folder replaces what is loaded
           capmap delta <folder>     what changed since the capabilities in this folder were accepted
           capmap baseline <folder>  accept them: record the code as it is now
-          capmap match <story>      find code and capabilities for each acceptance criterion of a story (JSON, already split)
-          capmap report <file>      check the verdicts for a story and write the report
+          capmap match <story>      optional: suggest flows and capabilities for each acceptance criterion (JSON, already split)
+          capmap report <file> [story]  record the verdicts for a story, check their quotes and write the report
           capmap verify <file>      compare endpoints with a running app's /actuator/mappings JSON
 
         --out defaults to ./capmap-out and holds graph.db, report.md and flows/*.json
@@ -58,11 +58,14 @@ public final class Main {
                         Files.createDirectories(to.getParent()); Files.writeString(to, Json.write(result));
                         System.out.print(Match.summary(result)); System.out.println("\nWrote " + to + (Files.exists(w) ? "" : "\nFor better results put code words for each criterion in " + w + " and run this again."));
                     } catch (IllegalArgumentException e) { fail(e.getMessage()); } }
-                case "report" -> { need(args, 2); Path f = Path.of(args.get(1)); if (!Files.isRegularFile(f)) fail("No such file: " + f);
+                case "report" -> { need(args, 2); Path f = Path.of(args.get(1)), st = args.size() > 2 ? Path.of(args.get(2)) : null; for (Path x : args.subList(1, args.size()).stream().map(Path::of).toList()) if (!Files.isRegularFile(x)) fail("No such file: " + x);
                     try {
-                        String md = new Check(s.db).report(f, out); Path to = out.resolve("stories").resolve(Story.slug(String.valueOf(((Map<?, ?>) Json.read(Files.readString(f))).get("story"))) + ".report.md");
-                        Files.writeString(to, md); System.out.println(md.substring(0, md.indexOf("\n## ")) + "\nWrote " + to);
-                    } catch (Capabilities.Invalid e) { System.out.println("REJECTED  " + f + "  (no report written)"); e.problems.forEach(x -> System.out.println("  - " + x)); System.exit(1); } }
+                        var r = new Check(s.db, Rules.load(opt.containsKey("rules") ? Path.of(opt.get("rules")) : null)).report(f, st, out); Path to = out.resolve("stories").resolve(r.story() + ".report.md");
+                        Files.createDirectories(to.getParent()); Files.writeString(to, r.markdown()); System.out.println(r.markdown().substring(0, r.markdown().indexOf("\n## ")));
+                        if (!r.problems().isEmpty()) { System.out.println("Recorded with " + r.problems().size() + (r.problems().size() == 1 ? " remark:" : " remarks:")); r.problems().forEach(x -> System.out.println("  - " + x)); }
+                        System.out.println("\nWrote " + to);
+                    } catch (Capabilities.Invalid e) { System.out.println("Cannot read " + f + ", so there is nothing to record:"); e.problems.forEach(x -> System.out.println("  - " + x)); System.exit(1); }
+                    catch (IllegalArgumentException e) { fail(e.getMessage()); } }
                 case "verify" -> { need(args, 2); verify(s, Path.of(args.get(1))); }
             }
         }

@@ -72,7 +72,7 @@ final class Extractor {
             String text = secrets.mask(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
             if (text.contains("lombok.")) lombok.put(f.toUri(), text); else out.add(file(f.toUri(), text));
         }
-        project.secrets = secrets.count;
+        project.secrets = secrets.count; project.secretParameters = secrets.learned(); project.repo = repo;
         if (!lombok.isEmpty()) {
             JavacTask task = (JavacTask) ToolProvider.getSystemJavaCompiler().getTask(null, null, d -> {}, List.of("-proc:none"), null, lombok.entrySet().stream().map(e -> file(e.getKey(), e.getValue())).toList());
             SourcePositions pos = Trees.instance(task).getSourcePositions();
@@ -104,7 +104,9 @@ final class Extractor {
     }
     /** Message classes and service stubs written by protoc. They are treated like a library: an implementation of a gRPC service is an entry point, and nothing is followed into them. */
     private static boolean proto(String file) { return file.matches(".*/(generated-sources|generated)/(sources?/)?proto.*"); }
-    private boolean skip(Path p) {
+    private boolean skip(Path p) { return skip(repo, p); }
+    /** Test code and build output. */
+    static boolean skip(Path repo, Path p) {
         String r = "/" + repo.relativize(p).toString().replace('\\', '/');
         if (r.contains("/target/generated-sources/") || r.contains("/build/generated/")) return false;       // OpenAPI, MapStruct, jOOQ output
         return r.toLowerCase(Locale.ROOT).matches(".*/src/[^/]*test[^/]*/.*") || r.contains("/target/") || r.contains("/build/") || r.contains("/.git/")
@@ -412,6 +414,16 @@ final class Extractor {
         for (Method m : project.methods.values())
             if (m.ann(Set.of("Override")) != null && !overriding.contains(m.id) && !objectMethods.contains(m.name)
                     && !project.types.get(m.type).isAbstract) m.callback = true;
+        // @Override is optional. Where the author never wrote it, a public method may still come from a library interface that is not on the classpath
+        Map<String, List<Method>> byType = project.methods.values().stream().collect(Collectors.groupingBy(m -> m.type));
+        for (var en : typeElements.entrySet()) {
+            Type t = project.types.get(en.getKey()); List<Method> own = byType.getOrDefault(t.id, List.of());
+            if (t.isAbstract || t.proto || en.getValue().getInterfaces().stream().noneMatch(i -> i.getKind() == TypeKind.ERROR) || own.stream().anyMatch(m -> m.ann(Set.of("Override")) != null && !objectMethods.contains(m.name))) continue;
+            for (ExecutableElement e : ElementFilter.methodsIn(en.getValue().getEnclosedElements())) {
+                Method m = project.methods.get(methodId(e));
+                if (m != null && e.getModifiers().contains(Modifier.PUBLIC) && !m.isStatic && !m.accessor && !overriding.contains(m.id) && !objectMethods.contains(m.name)) m.unseen = true;
+            }
+        }
     }
     /** The field behind a getter or setter that Lombok generates for this type or one of its parents, or null. */
     private VariableElement lombokField(TypeElement type, String name, int argc) {
@@ -455,6 +467,14 @@ final class Extractor {
             Method r = trees.getElement(getCurrentPath()) instanceof ExecutableElement e ? project.methods.get(methodId(e)) : null;
             if (r == null) return super.visitMethod(m, x);
             builderVars.clear(); stack.push(r); super.visitMethod(m, x); stack.pop(); return null;
+        }
+        @Override public Void visitIdentifier(IdentifierTree i, Void x) { touch(); return super.visitIdentifier(i, x); }
+        @Override public Void visitMemberSelect(MemberSelectTree s, Void x) { touch(); return super.visitMemberSelect(s, x); }
+        /** Using a constant makes Java run the code that sets up its class. */
+        private void touch() {
+            Method cur = stack.peek();
+            if (cur != null && trees.getElement(getCurrentPath()) instanceof VariableElement v && v.getModifiers().contains(Modifier.STATIC) && v.getEnclosingElement() instanceof TypeElement te
+                    && project.types.containsKey(typeId(te))) cur.touches.add(typeId(te));
         }
         @Override public Void visitVariable(VariableTree v, Void x) {
             super.visitVariable(v, x);

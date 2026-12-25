@@ -19,6 +19,8 @@ final class FlowBuilder {
     void run() {
         beans();
         for (Method m : p.methods.values()) for (Call c : m.calls) link(m, c);
+        Set<String> called = new HashSet<>(); for (Edge e : edges) called.add(e.to());
+        for (Method m : p.methods.values()) { m.unseen &= !called.contains(m.id); if (m.unseen || hook(m)) m.callback = true; }
         for (Method m : p.methods.values()) callbacks(m);
         beforeHandlers();
         for (Method m : p.methods.values()) entries(m);
@@ -28,7 +30,7 @@ final class FlowBuilder {
                 + "If the project generates it, generate it first (target/generated-sources), then index again.");
         flows.sort(Comparator.comparing((Flow f) -> f.kind).thenComparing(f -> f.trigger).thenComparing(f -> f.entry));
         keys(); for (Flow f : flows) trace(f);
-        parts();
+        parts(); outside();
         Map<String, String> byEntry = new HashMap<>(); for (Flow f : flows) if (f.kind.equals("HANDLER")) byEntry.put(f.trigger.replaceAll(" by .*", "") + f.entry, f.id);
         for (Flow a : flows) a.many.forEach((call, to) -> { for (String t : to) a.triggers.add(byEntry.get(call.replaceAll(" at .*", "") + t)); });
         for (Flow a : flows) for (Exit x : a.exits) if (x.kind().equals("EVENT") && !String.valueOf(x.target()).contains(Secrets.MASK)) for (Flow b : flows)
@@ -95,7 +97,7 @@ final class FlowBuilder {
         if (c.sure() == Sure.UNRESOLVED) { gaps.computeIfAbsent(m.id, k -> new ArrayList<>()).add(m.file + ":" + c.line() + " " + c.to().substring(2));
             edge(m.id, c.to(), "CALLS", Sure.UNRESOLVED, c.why(), c.line()); return; }
         Exit x = exit(m, c);
-        if (x != null) { exits.computeIfAbsent(m.id, k -> new ArrayList<>()).add(x); edge(m.id, c.to(), x.kind() + "_" + x.op(), c.sure(), c.why(), c.line()); return; }
+        if (x != null) { exits.computeIfAbsent(m.id, k -> new ArrayList<>()).add(x); edge(m.id, c.to(), x.kind() + "_" + x.op(), c.sure(), c.why(), c.line()); fragment(m, c); return; }
         Method target = p.methods.get(c.to());
         if (target != null && p.types.get(target.type).proto) return;
         if (target == null) { edge(m.id, c.to(), "CALLS_LIBRARY", c.sure(), c.why(), c.line()); return; }
@@ -140,6 +142,18 @@ final class FlowBuilder {
         Sure s = c.sure().and(distinct(pick) == 1 ? Sure.CERTAIN : Sure.POSSIBLE);
         Set<String> done = new HashSet<>();
         for (Impl i : pick) if (done.add(i.method())) { self = only(pick, i.method()); edge(m.id, i.method(), "CALLS", s, why, c.line()); }
+    }
+    private boolean springData(Type t) { return t.supers.stream().anyMatch(s -> rules.set("exit.db.supertypes").contains(s) && p.types.values().stream().noneMatch(x -> x.simple.equals(s))); }
+    /** Spring Data runs a method that a repository inherits from an interface of the project in a class of the project, which it finds by name: TicketSearchImpl. */
+    private void fragment(Method m, Call c) {
+        Type repo = c.receiver() == null ? null : p.types.get(c.receiver()); Method target = p.methods.get(c.to());
+        if (repo == null || target == null || !target.isAbstract || !springData(repo) || springData(p.types.get(target.type))) return;
+        List<Impl> all = p.impls.getOrDefault(c.to(), List.of()).stream().filter(i -> !p.types.get(i.type()).supers.contains(repo.simple)).toList();     // not a stand-in for the whole repository
+        Set<String> names = Set.of(p.types.get(target.type).simple + "Impl", repo.simple + "Impl");
+        List<Impl> named = all.stream().filter(i -> names.contains(p.types.get(i.type()).simple)).toList(), pick = named.isEmpty() ? all : named;
+        if (pick.isEmpty() || many(m, c, target, pick)) return;
+        Sure s = c.sure().and(distinct(pick) == 1 && !named.isEmpty() ? Sure.CERTAIN : Sure.POSSIBLE); Set<String> done = new HashSet<>();
+        for (Impl i : pick) if (done.add(i.method())) { self = only(pick, i.method()); edge(m.id, i.method(), "CALLS", s, "implements a method of the repository " + repo.simple, c.line()); }
     }
     private static String only(List<Impl> l, String method) { List<String> t = l.stream().filter(i -> i.method().equals(method)).map(Impl::type).distinct().toList(); return t.size() == 1 ? t.get(0) : null; }
     private final Map<String, Boolean> projections = new HashMap<>();
@@ -206,7 +220,7 @@ final class FlowBuilder {
                 if (op == null && target != null && target.ann(Set.of("Insert", "Update", "Delete", "InsertProvider", "UpdateProvider", "DeleteProvider")) != null) op = "WRITE";
                 if (op != null) return new Exit("DB", op, t.simple + "." + c.name(), m.id, c.line(), c.sure());
             }
-            if (t.kind.equals("INTERFACE") && t.supers.stream().anyMatch(s -> rules.set("exit.db.supertypes").contains(s) && p.types.values().stream().noneMatch(x -> x.simple.equals(s)))) {
+            if (t.kind.equals("INTERFACE") && springData(t)) {
                 Ann query = target == null ? null : target.ann(Set.of("Query", "Procedure", "NativeQuery")); String sql = query == null ? "" : String.valueOf(query.first("value", "procedureName", "name")).strip();
                 String function = query == null ? null : query.name().equals("Procedure") ? sql.equals("null") ? c.name() : sql : function(sql);
                 if (function != null) return new Exit("DB", "CALL", function + "(), a database function that may also write", m.id, c.line(), c.sure());
@@ -275,6 +289,7 @@ final class FlowBuilder {
         if ((a = m.ann(rules.set("entry.event"))) != null) add("EVENT", m.paramTypes.isEmpty() ? String.join(", ", a.all("value", "classes")).replace(".class", "") : m.paramTypes.get(0), m);
         if ((a = m.ann(rules.set("entry.error"))) != null) add("ERROR", m.paramTypes.isEmpty() ? a.all("value").toString() : m.paramTypes.get(0), m);
         if ((a = m.ann(rules.set("entry.startup"))) != null) add("STARTUP", a.name() + " " + m.name, m);
+        if (t.ann(Set.of("Aspect")) != null && (a = m.ann(rules.set("entry.aspect"))) != null) add("ASPECT", a.name() + " " + a.first("pointcut", "value"), m);
         if (m.isMain) add("MAIN", t.simple, m);
         if (m.callback && t.bean) add("CALLBACK", t.simple + "." + m.name, m);
     }
@@ -284,7 +299,23 @@ final class FlowBuilder {
     private void add(String kind, String trigger, Method m) {
         if (!kind.equals("MAIN") && !wired(p.types.get(m.type))) { p.notWired.put(m.id, kind + " " + trigger); return; }
         if (flows.stream().anyMatch(o -> o.kind.equals(kind) && o.trigger.equals(trigger) && o.entry.equals(m.id))) return;       // paths such as {"", "/"} are the same trigger
-        Flow f = new Flow(); f.kind = kind; f.trigger = trigger; f.entry = m.id; flows.add(f);
+        Flow f = new Flow(); f.kind = kind; f.trigger = trigger; f.entry = m.id; if (kind.equals("CALLBACK") && m.unseen) f.sure = Sure.POSSIBLE; flows.add(f);
+    }
+    private boolean hook(Method m) { return m.ann(rules.set("callback.annotations")) != null; }
+    private final Set<String> outside = new HashSet<>();
+    /** Code that runs, but not as part of a flow: what a constructor, a constant or a static block calls, what a library then calls on the object made there, and hooks such as @PrePersist. */
+    private void outside() {
+        Map<String, List<String>> setup = new HashMap<>(); for (Method m : p.methods.values()) if (m.init || m.ctor) setup.computeIfAbsent(m.type, k -> new ArrayList<>()).add(m.id);
+        Set<String> live = new HashSet<>(), types = new HashSet<>(); Deque<String> q = new ArrayDeque<>();
+        for (String m : usedBy.keySet()) if (live.add(m)) q.add(m);
+        for (Method m : p.methods.values()) if (hook(m) && live.add(m.id)) q.add(m.id);
+        for (Type t : p.types.values()) if (!t.isAbstract && wired(t) && types.add(t.id)) for (String s : setup.getOrDefault(t.id, List.of())) if (live.add(s)) q.add(s);
+        while (!q.isEmpty()) {
+            Method m = p.methods.get(q.poll()); if (!usedBy.containsKey(m.id)) outside.add(m.id);
+            Set<String> use = new HashSet<>(m.touches); use.add(m.type);
+            for (String t : use) if (types.add(t)) for (String s : setup.getOrDefault(t, List.of())) if (p.methods.get(s).init && live.add(s)) q.add(s);
+            for (Edge e : out.getOrDefault(m.id, List.of())) if (p.methods.containsKey(e.to()) && !isExit(e.type()) && live.add(e.to())) q.add(e.to());
+        }
     }
 
     private static boolean isExit(String type) { return type.indexOf('_') > 0 && !type.equals("RUNS_BEFORE") && !type.equals("CALLS_LIBRARY"); }
@@ -351,6 +382,7 @@ final class FlowBuilder {
         if (m.callback) return "LIBRARY_CALLBACK";
         if (leftOut.contains(m.id)) return "TOO_FAR";                                                // only at the far end of flows that are too large
         if (behind.contains(m.id)) return "ONE_OF_MANY";                                          // reached only through a call with many implementations
+        if (outside.contains(m.id)) return "OUTSIDE_FLOWS";
         if (m.paramTypes.isEmpty() && m.name.matches("(get|is)[A-Z].*")) return "PROPERTY_GETTER";   // templates and JSON call these by name
         return "UNEXPLAINED";
     }

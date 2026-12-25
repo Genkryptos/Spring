@@ -1,0 +1,27 @@
+{
+  "story": "order-archive",
+  "judged_by": "another-model",
+  "criteria": [
+    {
+      "id": "AC1", "verdict": "exists",
+      "reason": "OrderRepository updates the row to CANCELLED.",
+      "evidence": [{ "file": "src/main/java/shop/OrderRepository.java", "quote": "set o.status = 'CANCELLED'" }],
+      "review": null
+    },
+    {
+      "id": "AC2", "verdict": "Extend",
+      "reason": "The function moves them, but nothing in the code calls it.",
+      "missing": "A job that runs the function every day.",
+      "evidence": [{ "file": "src/main/resources/db/functions.sql", "quote": "INSERT INTO order_archive SELECT * FROM orders" }],
+      "searched": ["archive_orders"],
+      "review": null
+    },
+    {
+      "id": "AC3", "verdict": "Extend",
+      "reason": "There is an archive, but no way back.",
+      "missing": "Bringing an order back.",
+      "evidence": [{ "file": "src/main/resources/db/functions.sql", "quote": "DELETE FROM the_archive" }],
+      "review": null
+    }
+  ]
+}

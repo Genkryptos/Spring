@@ -90,7 +90,7 @@ final class Store implements AutoCloseable {
         batch("insert into code_edge values(?,?,?,?,?,?)", edges); batch("insert into flow values(?,?,?,?,?)", flows); batch("insert into flow_step values(?,?,?,?,?)", steps);
         batch("insert into flow_exit values(?,?,?,?,?,?,?)", exits); batch("insert into flow_field values(?,?)", fields); List<Object[]> info = new ArrayList<>(); for (String w : p.warnings) info.add(new Object[]{"warning", w});
         info.add(new Object[]{"fingerprint", Extractor.sha(Stream.concat(p.methods.values().stream().map(m -> m.id + m.hash), Stream.concat(p.fields.values().stream().map(d -> d.id() + d.hash()), fb.flows.stream().map(f -> f.id + f.sure))).collect(Collectors.joining("\n")))});
-        info.add(new Object[]{"rules", rules});
+        info.add(new Object[]{"rules", rules}); info.add(new Object[]{"repo", p.repo.toString()}); for (String x : p.secretParameters) info.add(new Object[]{"secret parameter", x});
         batch("insert into index_info values(?,?)", info); batch("insert into flow_link values(?,?)", links);
         db.commit(); db.setAutoCommit(true);
         try (Statement s = db.createStatement()) { s.execute("pragma user_version=" + VERSION); s.execute("vacuum"); }   // vacuum: freed pages would keep source from before masking, or from older secret rules

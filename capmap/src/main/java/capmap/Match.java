@@ -18,7 +18,9 @@ final class Match {
     private record Doc(String id, Map<?, ?> flow, String file, Map<String, Double> terms, List<Step> steps, List<Map<String, Object>> capabilities) {}
     private record Step(double shared, Set<String> terms) {}
 
-    private final List<Doc> docs = new ArrayList<>(); private final Map<String, Integer> df = new HashMap<>(); private final String index;
+    private final List<Doc> docs = new ArrayList<>(); private final Map<String, Integer> df = new HashMap<>();
+    private final Map<String, Set<String>> known = new HashMap<>(), stepTerms = new HashMap<>();                       // the same method is in many flows; reading it once is enough
+    private final String index;
 
     Match(Connection db, Path out) throws Exception {
         index = Store.info(db, "fingerprint").get(0);
@@ -44,15 +46,18 @@ final class Match {
             for (Object o : (List<?>) flow.get("steps")) {
                 Map<?, ?> s = (Map<?, ?>) o; double shared = 1 / (1 + 0.3 * Math.log(((Long) s.get("used_by_flows")).doubleValue()));   // code used everywhere says little about one flow
                 put(t, (((Long) s.get("depth")) == 0 ? 3 : 2) * shared, (String) s.get("method")); put(t, shared, (String) s.get("source"));
-                steps.add(new Step(shared, terms(s.get("method") + " " + s.get("source"))));
+                steps.add(new Step(shared, stepTerms.computeIfAbsent(s.get("method") + " " + s.get("source"), Match::terms)));
             }
             docs.add(new Doc(id, flow, "flows/" + f.getFileName(), t, steps, caps.getOrDefault(id, List.of())));
             t.keySet().forEach(k -> df.merge(k, 1, Integer::sum));
         }
         if (!live.isEmpty()) throw new IllegalArgumentException(live.size() + " flow files are missing from " + out.resolve("flows") + ". Run: capmap index <repo>");
     }
-    private static void put(Map<String, Double> t, double w, String text) { if (text != null) for (String x : terms(text)) t.merge(x, w, Math::max);
-        if (text != null) for (var m = JOINED.matcher(text); m.find(); ) t.merge(stem((m.group(1) + m.group(2)).toLowerCase(Locale.ROOT)), w, Math::max); }
+    private void put(Map<String, Double> t, double w, String text) { if (text != null) for (String x : known.computeIfAbsent(text, Match::withJoined)) t.merge(x, w, Math::max); }
+    private static Set<String> withJoined(String text) {
+        Set<String> out = terms(text); for (var m = JOINED.matcher(text); m.find(); ) out.add(stem((m.group(1) + m.group(2)).toLowerCase(Locale.ROOT)));
+        return out;
+    }
     private static final java.util.regex.Pattern JOINED = java.util.regex.Pattern.compile("(\\p{L}\\p{Ll}+)(?=(\\p{Lu}\\p{Ll}+))");      // timeout finds TimeOut
 
     /** Words in a common form: camelCase is split, endings are cut, stopwords dropped. */

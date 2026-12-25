@@ -10,7 +10,8 @@ import java.util.stream.*;
  * Evidence that is wrong is rejected. Evidence whose code has changed since is loaded as STALE and is not proof.
  */
 final class Capabilities {
-    record Evidence(String item, String code, int line, String quote, String hash) {}
+    /** code = the indexed method or field. In a story it may be null; then the quote is from file, and hash is null until capmap has recorded it. */
+    record Evidence(String item, String code, String file, int line, String quote, String hash) {}
     private record Capability(String id, String name, String description, String actor, List<String> flows, List<?> rules, List<?> effects, List<Evidence> evidence) {}
     /** line = where the quote is now. reason = null when the evidence still holds. */
     record Check(boolean changed, String reason, int line) {}
@@ -51,7 +52,7 @@ final class Capabilities {
             List<Evidence> evidence = new ArrayList<>();
             try (PreparedStatement q = db.prepareStatement("select item,code_id,line,quote,hash from capability_code where capability_id=?")) {
                 q.setString(1, id);
-                try (ResultSet r = q.executeQuery()) { while (r.next()) evidence.add(new Evidence(r.getString(1), r.getString(2), r.getInt(3), r.getString(4), r.getString(5))); }
+                try (ResultSet r = q.executeQuery()) { while (r.next()) evidence.add(new Evidence(r.getString(1), r.getString(2), null, r.getInt(3), r.getString(4), r.getString(5))); }
             }
             boolean stale = false;
             for (String f : flows) if (!flowExists(f)) { stale = true; out.add(id + ": flow " + f + " no longer exists"); }
@@ -96,20 +97,22 @@ final class Capabilities {
             text(m, "text", at + ".", bad);
             List<?> l = list(m, "evidence", at + ".", bad);
             if (l.isEmpty()) bad.add(at + " has no evidence");
-            evidence(at, l, out, bad);
+            evidence(at, l, out, bad, false);
         }
     }
-    static void evidence(String at, List<?> l, List<Evidence> out, List<String> bad) {
+    /** anyFile: evidence may name a file instead of a method, and may leave the hash for capmap to record. */
+    static void evidence(String at, List<?> l, List<Evidence> out, List<String> bad, boolean anyFile) {
         for (int j = 0; j < l.size(); j++) {
             String e = at + ".evidence[" + j + "]";
-            if (!(l.get(j) instanceof Map<?, ?> v)) { bad.add(e + " must be an object with code, quote and hash"); continue; }
+            if (!(l.get(j) instanceof Map<?, ?> v)) { bad.add(e + " must be an object with " + (anyFile ? "file and quote" : "code, quote and hash")); continue; }
             for (Object k : v.keySet()) if (!Set.of("code", "file", "line", "quote", "hash").contains(k)) bad.add(e + ": unknown key \"" + k + "\"");
-            String code = text(v, "code", e + ".", bad), quote = text(v, "quote", e + ".", bad), hash = text(v, "hash", e + ".", bad);
+            boolean byFile = anyFile && v.get("code") == null;
+            String file = byFile ? text(v, "file", e + ".", bad) : null, code = byFile ? null : text(v, "code", e + ".", bad), quote = text(v, "quote", e + ".", bad), hash = anyFile && v.get("hash") == null ? null : text(v, "hash", e + ".", bad);
             int line = v.get("line") instanceof Long n && n > 0 && n < Integer.MAX_VALUE ? n.intValue() : 0;
             if (line == 0 && v.containsKey("line")) bad.add(e + ".line must be a line number, or left out");
             if (quote != null && quote.contains(Secrets.MASK)) bad.add(e + ": the quote contains a masked secret; quote a part of the code without it");
             else if (quote != null && !longEnough(quote)) bad.add(e + ": the quote is too short to prove anything");
-            if (code != null && quote != null && hash != null) out.add(new Evidence(e, code, line, quote, hash));
+            if ((code != null || file != null) && quote != null && !quote.contains(Secrets.MASK) && longEnough(quote) && (anyFile || hash != null)) out.add(new Evidence(e, code, file, line, quote, hash));
         }
     }
     static String text(Map<?, ?> m, String key, String at, List<String> bad) {
@@ -132,6 +135,7 @@ final class Capabilities {
         if (!bad.isEmpty()) throw new Invalid(bad);
         return out;
     }
+    /** flows = null if the code need not be in any flow. */
     Check check(Evidence e, List<String> flows) throws SQLException {
         String hash, source; int start;
         try (PreparedStatement q = db.prepareStatement("select hash,source,line_start from code_index where id=? and kind in ('METHOD','FIELD')")) {
@@ -141,9 +145,10 @@ final class Capabilities {
                 hash = r.getString(1); source = r.getString(2); start = r.getInt(3);
             }
         }
-        if (!e.hash.equals(hash)) return new Check(true, e.code + " has changed (hash was " + e.hash + ", is now " + hash + ")", e.line);
+        if (e.hash != null && !e.hash.equals(hash)) return new Check(true, e.code + " has changed (hash was " + e.hash + ", is now " + hash + ")", e.line);
         int line = find(source, start, e.quote, e.line);
         if (line < 0) return new Check(false, "the quote is not inside " + e.code + ": " + Extractor.oneLine(e.quote, 100), e.line);
+        if (flows == null) return new Check(false, null, line);
         for (String f : flows) if (!column("select 1 from flow_step where flow_id=?1 and method_id=?2 union all select 1 from flow_field where flow_id=?1 and field_id=?2 limit 1", f, e.code).isEmpty())
             return new Check(false, null, line);
         // the size limit may keep this method in one release and leave it out in the next; it still runs
@@ -155,13 +160,19 @@ final class Capabilities {
      * as with the hash: reformatting code does not change what it does.
      */
     static int find(String source, int start, String quote, int near) {
-        String p = Arrays.stream(quote.trim().split("\\s+")).map(java.util.regex.Pattern::quote).collect(Collectors.joining("\\s+"));
-        var m = java.util.regex.Pattern.compile(p).matcher(source); int best = -1;
-        while (m.find()) {
-            int line = start + (int) source.substring(0, m.start()).chars().filter(c -> c == '\n').count();
-            if (best < 0 || Math.abs(line - near) < Math.abs(best - near)) best = line;
-        }
+        int best = -1;
+        for (int[] p : places(source, quote)) { int line = start - 1 + p[0]; if (best < 0 || Math.abs(line - near) < Math.abs(best - near)) best = line; }
         return best;
+    }
+    /** First and last line, counted from 1, of every place where the quote occurs. */
+    static List<int[]> places(String source, String quote) {
+        String p = Arrays.stream(quote.trim().split("\\s+")).map(java.util.regex.Pattern::quote).collect(Collectors.joining("\\s+"));
+        var m = java.util.regex.Pattern.compile(p).matcher(source); List<int[]> out = new ArrayList<>(); int line = 1, at = 0;
+        while (m.find()) {
+            for (; at < m.start(); at++) if (source.charAt(at) == '\n') line++;
+            out.add(new int[]{line, line + (int) m.group().chars().filter(c -> c == '\n').count()});
+        }
+        return out;
     }
     static boolean longEnough(String quote) { return quote.replaceAll("\\s", "").length() >= 8 && quote.matches("(?s).*[A-Za-z]{2}.*"); }
 

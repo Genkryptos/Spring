@@ -35,13 +35,14 @@ final class Model {
     }
     static final class Method {
         String id, type, name, file, hash, source, returns; int start, end;
-        boolean isAbstract, isStatic, ctor, accessor, callback, init, isMain;
+        boolean isAbstract, isStatic, ctor, accessor, callback, init, isMain, unseen;      // unseen: may implement a library interface that is not on the classpath
         final List<Ann> anns = new ArrayList<>();
         final List<String> paramTypes = new ArrayList<>();
         final List<String> validParams = new ArrayList<>();
         final List<Call> calls = new ArrayList<>();
         final List<Signal> signals = new ArrayList<>();
         final List<String> creates = new ArrayList<>();
+        final Set<String> touches = new TreeSet<>();               // classes whose constants or static fields it uses
         Ann ann(Collection<String> names) { return find(anns, names); }
         String label() { return type.substring(type.lastIndexOf('.') + 1) + "." + name; }
     }
@@ -70,6 +71,8 @@ final class Model {
         final Map<String, Field> fields = new TreeMap<>();
         int secrets, failed, files, callsCertain, callsPossible, callsLibraryMissing, callsUnresolved;
         final List<String> unresolved = new ArrayList<>();
+        /** What masking learned from the whole project, so that a single file can be masked the same way later */
+        List<String> secretParameters = List.of(); java.nio.file.Path repo;
     }
     /** core = on the main path, not only reached through an optional binder or a library callback */
     record Step(String method, int depth, Sure sure, String via, boolean core, String self) {}        // self: the class of the object it runs in, null if unknown

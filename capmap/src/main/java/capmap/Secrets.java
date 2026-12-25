@@ -63,6 +63,9 @@ final class Secrets {
     private static final Pattern TYPE = Pattern.compile("\\b(?:class|record|enum)\\s+(\\w+)(?:[^{;]*?\\bextends\\s+(\\w+))?");
     private static final Pattern TEXT_PARAMETER_QUICK = Pattern.compile("(?:String|CharSequence|char\\s*\\[\\s*])\\s*(?:\\.\\.\\.)?\\s*[\\w$]+\\s*[,)]");
 
+    List<String> learned() { return parameters.stream().sorted().toList(); }
+    void learned(Collection<String> p) { parameters.addAll(p); }
+
     /** Finds the literals passed to such parameters, and the variables: createUser(MAIL, CRED) makes CRED = "x" a secret in this file. */
     private void passed(String s, Set<Integer> literals, Set<String> variables) {
         if (parameters.isEmpty()) return;
@@ -176,5 +179,41 @@ final class Secrets {
         for (Pattern p : values) v = p.matcher(v).replaceAll(r -> {
             count++; return Matcher.quoteReplacement(MASK + "\n".repeat((int) r.group().chars().filter(x -> x == '\n').count())); });
         return v;
+    }
+
+    // ---- files that are not Java: settings, SQL, XML, JSON, scripts ----
+    private static final Pattern SETTING = Pattern.compile("^([\\s#>-]*(?:export\\s+)?[\"']?)([\\w.\\-\\[\\]/]+)([\"']?\\s*[:=]\\s*)(.*)$"), LIST_ITEM = Pattern.compile("^(\\s*-\\s+)([^:]+)$");
+    private static final Pattern QUOTED = Pattern.compile("([\\w.\\-]+)([\"'`]?\\s*(?::=|=>|[:=])\\s*)(\"[^\"\\n]+\"|'[^'\\n]+'|`[^`\\n]+`)"), SQL_PASSWORD = Pattern.compile("(?i)(\\b(?:password|identified\\s+by)\\s+)('[^'\\n]+'|\"[^\"\\n]+\")");
+    private static final Pattern TAG = Pattern.compile("<([\\w.:-]+)(?:\\s[^<>]*)?>([^<]+)(?=</)"), NAMED = Pattern.compile("(?:name|key|id)\\s*=\\s*[\"']([\\w.\\-]+)[\"'][^<>]*?(?:\\bvalue\\s*=\\s*[\"']([^\"']+)|>([^<]+)(?=</))");
+
+    /** Goes by names, because these files have no variables to follow. Rather hides too much: then a shorter quote is needed. Line numbers do not change. */
+    String maskText(String s, boolean settings) {
+        StringBuilder b = new StringBuilder(); int block = -1; boolean text = false, first = true;                  // inside "password: |" or a list of tokens
+        for (String l : s.split("\n", -1)) {
+            int in = l.length() - l.stripLeading().length(); Matcher m;
+            if (!first) b.append('\n'); first = false;
+            if (!settings) { b.append(l); continue; }
+            if (block >= 0 && !l.isBlank() && (in > block || !text && in == block && l.strip().startsWith("- "))) {
+                if (text) { b.append(l, 0, in).append(MASK); continue; }
+                if ((m = LIST_ITEM.matcher(l)).matches()) { b.append(m.group(1)).append(value(m.group(2))); continue; }
+            } else if (!l.isBlank()) block = -1;
+            if ((m = SETTING.matcher(l)).matches() && secret(m.group(2))) {
+                String v = m.group(4).strip(); text = v.matches("[|>][-+\\d]*(\\s+#.*)?");
+                if (text || v.isEmpty()) { block = in; b.append(l); }
+                else b.append(m.group(1)).append(m.group(2)).append(m.group(3)).append(value(m.group(4)));
+            } else b.append(l);
+        }
+        String r = QUOTED.matcher(b).replaceAll(x -> Matcher.quoteReplacement(secret(x.group(1)) ? x.group(1) + x.group(2) + value(x.group(3)) : x.group()));
+        r = SQL_PASSWORD.matcher(r).replaceAll(x -> Matcher.quoteReplacement(x.group(1) + value(x.group(2))));
+        r = TAG.matcher(r).replaceAll(x -> Matcher.quoteReplacement(secret(x.group(1)) ? x.group().substring(0, x.start(2) - x.start()) + value(x.group(2)) : x.group()));
+        r = NAMED.matcher(r).replaceAll(x -> { int g = x.group(2) != null ? 2 : 3; return Matcher.quoteReplacement(secret(x.group(1)) ? x.group().substring(0, x.start(g) - x.start()) + value(x.group(g)) + x.group().substring(x.end(g) - x.start()) : x.group()); });
+        return shapes(placeholders(r).lines().map(l -> replace(inText, replace(inComment, l))).collect(java.util.stream.Collectors.joining("\n")) + (r.endsWith("\n") ? "\n" : ""));      // by line: "token:" may head a block of other settings
+    }
+    /** ${DB_PASSWORD} gives nothing away; ${DB_PASSWORD:x} gives away x. */
+    private static String value(String v) {
+        String plain = v.strip().replaceAll("^[\"'`]|[\"'`]$", "");
+        if (!hideable(plain) || plain.matches("(?i)(true|false|null)(\\s+#.*)?|[:?@]\\w+|\\$\\{[^:}]*}\\s+#.*") || plain.startsWith(MASK)) return v;
+        String q = !v.isEmpty() && "\"'`".indexOf(v.charAt(0)) >= 0 ? v.substring(0, 1) : ""; Matcher p = Pattern.compile("^\\$\\{([^:}]*):.*}$").matcher(plain);
+        return q + (p.matches() ? "${" + p.group(1) + ":" + MASK + "}" : MASK) + q + "\n".repeat((int) v.chars().filter(c -> c == '\n').count());
     }
 }
