@@ -282,6 +282,7 @@ dem() {  # name, expected text in the report, sed
 M90='/"after 90 days"/s/"met": "yes"/"met":'
 dem "partly is Extend" '^\| AC2 .*\*\*Extend\*\* \| Proposed \|' "$M90 \"partly\"/"
 dem "yes and no is Extend" '^\| AC2 .*\*\*Extend\*\* \| Proposed \|' "$M90 false/"
+dem "partly and no is Extend: it is there, but does something else" '^\| AC2 .*\*\*Extend\*\* \| Proposed \|' "/cancelled orders/s/\"met\": \"yes\"/\"met\": \"partly\"/; $M90 \"no\"/"
 dem "yes and can't see is Can't tell" "^\| AC2 .*\*\*Can't tell\*\*" "$M90 \"can't see\"/"
 dem "no and can't see is Can't tell" "^\| AC3 .*\*\*Can't tell\*\*" "/\"orders are archived\"/s/\"met\": \"yes\"/\"met\": \"cannot see\"/"
 dem "an unknown answer" 'demands\[1\]: met is not yes, partly, no or can.t see' "$M90 \"maybe\"/"

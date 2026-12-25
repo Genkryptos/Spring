@@ -55,6 +55,8 @@ A limit is worth writing only if a reviewer could read it and say "then it is no
 
 What else you would improve, such as a missing test, a missing null check or better wording, is neither a gap nor a limit. Leave it out.
 
+**Something else, or nothing?** Before you answer `no` to every demand, ask: does the criterion say how a certain endpoint, job, message or rule should work, and is that one here, working in another way? Then the demand that it fails is `partly`, with a quote of what it does now. "The order export is an Excel file" is `partly` if there is an order export that writes CSV: someone has to change it, not build it. It is `no` if there is no order export. A new field, setting, constraint or function is `no`, even if the class or table it would go into is here: "an order has a gift note" is `no` although orders exist.
+
 More on judging:
 
 - Use `can't see` for something outside this repository only if the code points to it: a call to another service or a library, a database function without its script, a process that is started. That the feature might be somewhere else is true of everything that is missing, so without such a place the answer is `no`.
