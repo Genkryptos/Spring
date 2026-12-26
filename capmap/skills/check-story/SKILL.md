@@ -12,7 +12,7 @@ These steps are for any AI model or tool. They need only reading files, searchin
 
 You propose and capmap records. Nothing here stops the user: a gap or a doubt goes into the report, not in their way. A person confirms every verdict. Never say that a feature is new or does not exist: say that no evidence was found.
 
-If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, else `~/.capmap/capmap.jar`, or ask the user for it.
+If `capmap` is not a command here, it stands for `$HOME/.capmap/capmap.sh`, here and in every command below. In PowerShell it is `java -jar "$HOME/.capmap/capmap.jar"`. If it is not there, ask the user to run the setup of capmap.
 
 ## 1. Get ready
 

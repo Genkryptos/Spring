@@ -1,0 +1,30 @@
+{
+  "about": "What capmap looks for. Add a line here for a library of your own, or pass another file with --rules. name is a regular expression on the full dotted name of the call, such as requests.post or sqlite3.connect.cursor.execute. The first match counts.",
+  "exits": [
+    {"name": "^(requests|httpx|aiohttp)(\\.sessions)?(\\.(Session|session|Client|AsyncClient|ClientSession))?\\.(get|head|options)$", "kind": "HTTP CALL", "op": "read"},
+    {"name": "^(requests|httpx|aiohttp)(\\.sessions)?(\\.(Session|session|Client|AsyncClient|ClientSession))?\\.(post|put|patch|delete|request|send|stream)$", "kind": "HTTP CALL", "op": "write"},
+    {"name": "^urllib\\.request\\.(urlopen|urlretrieve)$|^http\\.client\\..*\\.request$|^urllib3\\b.*\\.(request|urlopen)$", "kind": "HTTP CALL", "op": "call"},
+    {"name": "\\.(execute|executemany|executescript)$", "kind": "DATABASE", "op": "sql"},
+    {"name": "^(sqlite3|psycopg2?|pymysql|MySQLdb|cx_Oracle|oracledb|pyodbc|sqlalchemy)\\b.*\\.(commit|rollback|add|add_all|merge|flush|bulk_save_objects)$", "kind": "DATABASE", "op": "write"},
+    {"name": "^(pymongo|motor)\\b.*\\.(insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many)$", "kind": "DATABASE", "op": "write"},
+    {"name": "^(pymongo|motor)\\b.*\\.(find|find_one|aggregate|count_documents)$", "kind": "DATABASE", "op": "read"},
+    {"name": "^redis\\b.*\\.(set|setex|hset|lpush|rpush|delete|expire|incr|publish)$", "kind": "CACHE", "op": "write"},
+    {"name": "^redis\\b.*\\.(get|hget|hgetall|lrange|exists)$", "kind": "CACHE", "op": "read"},
+    {"name": "^(kafka|confluent_kafka|pika)\\b.*\\.(send|produce|basic_publish)$", "kind": "MESSAGE", "op": "send"},
+    {"name": "^(kafka|confluent_kafka|pika)\\b.*\\.(poll|consume|basic_consume)$", "kind": "MESSAGE", "op": "receive"},
+    {"name": "^boto3\\b.*\\.(put_|upload_|delete_|create_|update_|send_|copy_|start_|invoke)\\w*$", "kind": "AWS", "op": "write"},
+    {"name": "^boto3\\b.*\\.(get_|download_|list_|describe_|head_)\\w*$", "kind": "AWS", "op": "read"},
+    {"name": "^smtplib\\b.*\\.(sendmail|send_message)$", "kind": "E-MAIL", "op": "send"},
+    {"name": "^(ftplib|paramiko)\\b.*\\.(storbinary|storlines|retrbinary|put|get|exec_command)$", "kind": "FILE TRANSFER", "op": "call"},
+    {"name": "^socket\\b.*\\.(connect|bind|sendall|sendto|send|recv|recvfrom)$", "kind": "NETWORK", "op": "call"},
+    {"name": "^subprocess\\.(run|call|check_call|check_output|Popen|getoutput)$|^os\\.(system|popen|exec\\w*|spawn\\w*)$|^asyncio\\.create_subprocess_\\w+$", "kind": "PROCESS", "op": "start"},
+    {"name": "\\.(write_text|write_bytes)$|^os\\.(remove|unlink|rename|replace|mkdir|makedirs|rmdir|removedirs|chmod|symlink|truncate)$|^shutil\\.(copy\\w*|move|rmtree|make_archive|unpack_archive)$|^pathlib\\b.*\\.(unlink|rename|replace|mkdir|rmdir|touch)$|\\.(to_csv|to_excel|to_json|to_parquet|savefig)$", "kind": "FILE", "op": "write"},
+    {"name": "\\.(read_text|read_bytes)$|^pandas\\.read_\\w+$|^os\\.(listdir|scandir|walk)$|^glob\\.i?glob$", "kind": "FILE", "op": "read"},
+    {"name": "^(webbrowser)\\.open\\w*$", "kind": "BROWSER", "op": "open"},
+    {"name": "^(input|getpass\\.getpass)$", "kind": "USER", "op": "ask"}
+  ],
+  "commands": "(^|\\.)(command|group|callback|cli_command)$",
+  "not_covered": {"django": "Django", "flask": "Flask", "fastapi": "FastAPI", "starlette": "Starlette", "tornado": "Tornado", "celery": "Celery", "airflow": "Airflow", "scrapy": "Scrapy", "streamlit": "Streamlit"},
+  "skip_folders": ["build", "dist", "node_modules", "site-packages", "docs", "doc"],
+  "test_folders": ["test", "tests", "testing", "testdata", "fixtures"]
+}

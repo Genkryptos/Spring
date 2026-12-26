@@ -12,9 +12,11 @@ In the top folder of your Java repository:
 curl -fsSL https://raw.githubusercontent.com/Genkryptos/Spring/main/capmap/setup.sh | sh
 ```
 
-It needs git, Maven and JDK 17 or later, on macOS, Linux, or Windows with Git Bash or WSL. It builds capmap, puts the jar in `~/.capmap/`, copies the skills to `.claude/skills/`, where both Claude Code and GitHub Copilot find them, and adds `capmap-out/` to `.gitignore`. Run it again to update. A `brd` skill that is already there is kept. [setup.sh](setup.sh) is short, so you can read it first.
+It needs git, Maven and JDK 17 or later, on macOS, Linux, or Windows with Git Bash or WSL. It builds capmap, puts the jar and a small launcher, `capmap.sh`, in `~/.capmap/`, copies the skills to `.claude/skills/`, where both Claude Code and GitHub Copilot find them, and adds `capmap-out/` to `.gitignore`. Run it again to update. A `brd` skill that is already there is kept. [setup.sh](setup.sh) is short, so you can read it first.
 
 If you have this repository already, `sh capmap/setup.sh /path/to/your/repo` does the same without downloading it.
+
+For other languages there are [capmap for plain Python](../capmap-python/README.md) and [capmap for React](../capmap-react/README.md), each with its own command.
 
 Then, in Claude Code or Copilot:
 

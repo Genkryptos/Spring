@@ -10,7 +10,7 @@ Output: the same file, corrected and in the one structure that capmap reads, and
 
 It does not matter who made the file: the `brd` skill, one that replaced it, another team or a person. You review requirements, not code. Give no verdicts and do not search the repository.
 
-If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, else `~/.capmap/capmap.jar`, or ask the user for it.
+If `capmap` is not a command here, it stands for `$HOME/.capmap/capmap.sh`, here and in every command below. In PowerShell it is `java -jar "$HOME/.capmap/capmap.jar"`. If it is not there, ask the user to run the setup of capmap.
 
 A fresh pair of eyes sees more. If you wrote the file yourself and your tool can start a separate agent, let that agent do step 1. Give it only the original text, the file and this skill. Otherwise do it yourself, starting from the original text and not from memory.
 

@@ -1,0 +1,8 @@
+{
+  "name": "capmap-react",
+  "private": true,
+  "type": "module",
+  "bin": { "capmap": "capmap.mjs" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "typescript": "5.9.3" }
+}

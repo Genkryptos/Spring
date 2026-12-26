@@ -45,6 +45,7 @@ if ! $CAPMAP --help | grep -q "capmap index "; then echo "FAIL: --help does not 
 # The brd skill can be replaced, so the structure it shows is a contract: capmap must read it
 sed -n '/^```json$/,/^```$/p' skills/brd/SKILL.md | sed '1d;$d' > "$OUT/reminders.json"
 if ! $CAPMAP match "$OUT/reminders.json" --out "$OUT/a" 2>&1 | grep -q '^AC2  The organizer can turn reminders off'; then echo "FAIL: capmap cannot read the structure in the brd skill"; exit 1; fi
+for D in check-story review-brd releaseinit extract-capability; do if ! grep -qF '`$HOME/.capmap/capmap.sh`' "skills/$D/SKILL.md"; then echo "FAIL: $D does not say how to run capmap"; exit 1; fi; done
 echo "PASS: skills can be loaded"
 
 # Whatever a BRD skill writes, it reaches check-story in one structure, or not at all. No index is needed
@@ -350,6 +351,11 @@ for I in 1 2; do if ! HOME="$OUT/home" sh setup.sh "$R" > "$OUT/setup.txt" 2>&1;
 if [ "$(cat "$R/.gitignore")" != "$(printf 'target/\ncapmap-out/')" ] || [ ! -f "$R/.claude/skills/other/SKILL.md" ] || ! diff -r skills "$R/.claude/skills" | grep -qx "Only in $R/.claude/skills: other"; then echo "FAIL: setup.sh changed the repository in another way than it says"; exit 1; fi
 echo "our own" > "$R/.claude/skills/brd/SKILL.md"; echo old > "$R/.claude/skills/check-story/SKILL.md"; HOME="$OUT/home" sh setup.sh "$R" > /dev/null
 if [ "$(cat "$R/.claude/skills/brd/SKILL.md")" != "our own" ] || ! cmp -s skills/check-story/SKILL.md "$R/.claude/skills/check-story/SKILL.md"; then echo "FAIL: an update must keep a replaced brd skill and renew the others"; exit 1; fi
-if ! java -jar "$OUT/home/.capmap/capmap.jar" | grep -q "capmap index "; then echo "FAIL: setup.sh installed no working jar"; exit 1; fi
+echo text > "$OUT/a bad story.json"   # an AI keeps the command in a variable, which zsh does not split into words
+for X in sh bash zsh; do if command -v $X > /dev/null; then
+    if ! (unset CAPMAP_JAR; HOME="$OUT/home" $X -c 'C="$HOME/.capmap/capmap.sh"; $C --help') | grep -q "capmap index "; then echo "FAIL: the command in the skills does not work from a variable in $X"; exit 1; fi
+    if (unset CAPMAP_JAR; cd "$OUT"; HOME="$OUT/home" $X -c 'C="$HOME/.capmap/capmap.sh"; $C story "a bad story.json"') > "$OUT/setup.txt" 2>&1 || ! grep -q PROBLEM "$OUT/setup.txt"; then echo "FAIL: capmap.sh does not pass on names with spaces, or the exit code, in $X"; cat "$OUT/setup.txt"; exit 1; fi; fi; done
 if HOME="$OUT/home" sh setup.sh "$OUT/lib" > "$OUT/setup.txt" 2>&1 || ! grep -q "no pom.xml" "$OUT/setup.txt" || [ -e "$OUT/lib/.claude" ]; then echo "FAIL: setup.sh accepts a folder without a Java project"; exit 1; fi
+echo '`python3 ~/.capmap/python/capmap`' > "$R/.claude/skills/releaseinit/SKILL.md"   # another capmap version has skills with the same names
+if HOME="$OUT/home" sh setup.sh "$R" > "$OUT/setup.txt" 2>&1 || ! grep -q "already has capmap for Python or React" "$OUT/setup.txt"; then echo "FAIL: setup.sh overwrites the skills of another capmap version"; exit 1; fi
 echo "PASS: one command sets up a repository"

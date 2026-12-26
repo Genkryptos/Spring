@@ -1,0 +1,25 @@
+{
+  "about": "What capmap looks for. Add a line here for a library of your own, or pass another file with --rules. name is a regular expression on the full name of the call: the package, then the path to the function, such as axios.post, axios.create().post or react-router-dom.useNavigate(). The first match counts.",
+  "exits": [
+    {"name": "^fetch$", "kind": "HTTP CALL", "op": "method"},
+    {"name": "^(axios|ky|superagent|got|ofetch)(\\.(create|extend)\\(\\))?$", "kind": "HTTP CALL", "op": "method"},
+    {"name": "^(axios|ky|superagent|got|ofetch|superagent-promise)(\\(\\))?(\\.(create|extend)\\(\\))?\\.(get|head|options)$", "kind": "HTTP CALL", "op": "read"},
+    {"name": "^(axios|ky|superagent|got|ofetch|superagent-promise)(\\(\\))?(\\.(create|extend)\\(\\))?\\.(post|put|patch|delete|del|request)$", "kind": "HTTP CALL", "op": "write"},
+    {"name": "^(XMLHttpRequest|jquery\\.(ajax|get|post)|navigator\\.sendBeacon)", "kind": "HTTP CALL", "op": "call"},
+    {"name": "^(WebSocket|EventSource|socket\\.io-client\\.(io|connect))$", "kind": "SOCKET", "op": "open"},
+    {"name": "^(@apollo/client|@apollo/react-hooks|urql)\\b.*\\.(useMutation|mutate)$", "kind": "GRAPHQL", "op": "write"},
+    {"name": "^(@apollo/client|@apollo/react-hooks|urql|graphql-request)\\b.*\\.(useQuery|useLazyQuery|useSubscription|query|request)$", "kind": "GRAPHQL", "op": "read"},
+    {"name": "^(firebase|@firebase)\\b.*\\.(addDoc|setDoc|updateDoc|deleteDoc|signIn\\w*|signOut|createUser\\w*|uploadBytes\\w*)$", "kind": "FIREBASE", "op": "write"},
+    {"name": "^(firebase|@firebase)\\b.*\\.(getDoc|getDocs|onSnapshot)$", "kind": "FIREBASE", "op": "read"},
+    {"name": "^(localStorage|sessionStorage)\\.(setItem|removeItem|clear)$|^(js-cookie|localforage|idb-keyval)\\.(set|remove|setItem|removeItem|clear|del)$", "kind": "BROWSER STORAGE", "op": "write"},
+    {"name": "^(localStorage|sessionStorage)\\.getItem$|^(js-cookie|localforage|idb-keyval)\\.(get|getItem)$", "kind": "BROWSER STORAGE", "op": "read"},
+    {"name": "\\.(useNavigate|useHistory|useRouter|createBrowserRouter|createBrowserHistory|createHashHistory)\\(\\)(\\.(push|replace|navigate|back|goBack))?$|^(react-router|react-router-dom|next/navigation)\\.redirect$|^react-router-redux\\.(push|replace)$|^(window\\.)?location\\.(assign|replace|reload)$|^history\\.(pushState|replaceState|back)$", "kind": "NAVIGATION", "op": "go"},
+    {"name": "^open$", "kind": "NAVIGATION", "op": "new window"},
+    {"name": "^navigator\\.clipboard\\.(write|writeText)$", "kind": "CLIPBOARD", "op": "write"},
+    {"name": "^(alert|confirm|prompt)$", "kind": "USER", "op": "ask"},
+    {"name": "\\.useDispatch\\(\\)$|\\.createStore\\(\\)\\.dispatch$|\\.configureStore\\(\\)\\.dispatch$|^dispatch$", "kind": "STATE", "op": "dispatch"}
+  ],
+  "not_covered": {"next": "Next.js", "@remix-run/react": "Remix", "gatsby": "Gatsby", "expo-router": "Expo Router", "@tanstack/react-router": "TanStack Router", "wouter": "wouter"},
+  "skip_folders": ["build", "dist", "out", "coverage", "public", "vendor", "storybook-static", "docs"],
+  "test_folders": ["test", "tests", "__tests__", "__mocks__", "e2e", "cypress", "mocks", "testing", "fixtures"]
+}

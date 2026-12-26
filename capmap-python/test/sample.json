@@ -1,0 +1,38 @@
+{
+  "run": "python3",
+  "file": "",
+  "skill_run": "$HOME/.capmap/python/capmap.sh",
+  "src": "shop/orders.py",
+  "trigger": "subcommand order",
+  "search": [
+    "order",
+    "limit"
+  ],
+  "found": "shop.orders.OrderService.place",
+  "quote": "if order[\"amount\"] > ORDER_LIMIT:",
+  "other": "shop.cli.main",
+  "change": [
+    "order[\"amount\"] > ORDER_LIMIT",
+    "order[\"amount\"] >= ORDER_LIMIT"
+  ],
+  "add": [
+    "def apply_voucher",
+    "def refund(order):\n    print(order)\n\n\nif __name__ == \"__main__\":\n    refund({})\n\n\ndef apply_voucher"
+  ],
+  "new": "python shop/orders.py",
+  "near_src": "shop/store.py",
+  "near": [
+    "INSERT INTO orders",
+    "INSERT INTO all_orders"
+  ],
+  "near_code": "shop.store.SqlStore.save",
+  "dead_quote": "order[\"amount\"] -= voucher[\"value\"]",
+  "test": "tests/test_orders.py",
+  "test_quote": "order amount above limit",
+  "secret_src": "shop/orders.py",
+  "secret_quote": "API_TOKEN = \"s3cr3t-t0ken-91\"",
+  "comments": [
+    "# Orders above 900 are refused",
+    "\"\"\"Orders above 900 are refused.\"\"\""
+  ]
+}

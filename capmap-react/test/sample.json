@@ -1,0 +1,41 @@
+{
+  "run": "node",
+  "file": "capmap.mjs",
+  "skill_run": "$HOME/.capmap/react/capmap.sh",
+  "src": "src/orders/usePlaceOrder.ts",
+  "trigger": "OrderForm: onSubmit <form>",
+  "search": [
+    "order",
+    "limit"
+  ],
+  "found": "src/orders/usePlaceOrder.ts#placeOrder",
+  "quote": "if (amount > ORDER_LIMIT) throw new Error('The order is above the limit');",
+  "other": "src/lib/api.ts#api",
+  "change": [
+    "amount > ORDER_LIMIT",
+    "amount >= ORDER_LIMIT"
+  ],
+  "add": [
+    "import { z } from 'zod';",
+    "import { z } from 'zod';\nimport ReactDOM from 'react-dom';\nReactDOM.render(null, document.body);"
+  ],
+  "new": "src/orders/usePlaceOrder.ts",
+  "near_src": "src/lib/api.ts",
+  "near": [
+    "'/api'",
+    "'/api2'"
+  ],
+  "near_code": "src/lib/api.ts#api",
+  "dead_quote": "return amount - voucher.value;",
+  "test": "src/orders/OrderForm.test.tsx",
+  "test_quote": "refuses an order above the limit",
+  "secret_src": "src/lib/api.ts",
+  "secret_quote": "API_TOKEN = 's3cr3t-t0ken-91'",
+  "comments": [
+    "// Orders above 900 are refused"
+  ],
+  "nested": {
+    "trigger": "/orders",
+    "quote": "{amount > 100 && <Button onPress={() => navigate('/large')}>Large order</Button>}"
+  }
+}

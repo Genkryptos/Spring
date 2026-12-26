@@ -1,0 +1,139 @@
+Files: 12
+Flows: 13 (EVENT 7, ROUTE 5, START 1)
+Calls: 37, of which 97% are resolved
+Gaps, where the code decides at run time what to call: 1
+Code that no flow reaches: 1 part
+
+
+120fbd92a8 EVENT Account: onClick <button> "Export"
+  src/pages/Account.js#Account.render.<button>.onClick~2 | entry  f11e204a65fd6f69
+  src/pages/Account.js#Account.export | calls  eed2df13cd064935
+  gap: this.exporters[kind]() is chosen at run time @21
+
+a0ef7a976f EVENT Account: onClick <button> "Log out"
+  src/pages/Account.js#mapDispatchToProps.onLogout | entry  d261e2cf5f5ecb3b
+  src/reducer.js#session | handled by POSSIBLE f06455a9cac036ab
+  exits: STATE, dispatch, { type: 'LOGOUT' } @7
+  exits: BROWSER STORAGE, write, session, POSSIBLE @4
+
+d1bc739c33 EVENT Account: onClick <button> "Save"
+  src/pages/Account.js#Account.render.<button>.onClick | entry  9647911c3f89adc5
+  src/pages/Account.js#Account.save | calls  ed1886e5640fd032
+  exits: BROWSER STORAGE, write, name @16
+
+b1aba2ef8d EVENT OrderForm: onPress <Button> "Cancel"
+  src/orders/OrderForm.tsx#OrderForm.cancel | entry  0c42e74ebbac141e
+  src/lib/paths.ts#paths.account.getHref | calls  8c214716a5bc60ae
+  exits: NAVIGATION, go, paths.account.getHref() @12
+
+543631bc71 EVENT OrderForm: onPress <Button> "Large order"
+  src/orders/OrderForm.tsx#OrderForm.<Button>.onPress | entry  ab958e080b4745a3
+  exits: NAVIGATION, go, /large @23
+
+78dea535e9 EVENT OrderForm: onSubmit <form>
+  src/orders/OrderForm.tsx#OrderForm.<form>.onSubmit | entry  8df817798993b858
+  src/orders/usePlaceOrder.ts#usePlaceOrder | uses the result of  5233dc3f2ba3a4d6
+  src/orders/usePlaceOrder.ts#placeOrder | calls  baf4c4472e607298
+  src/pages/Orders.tsx#refresh | calls what is passed in  4f40c881ef331ad8
+  src/orders/usePlaceOrder.ts#ORDER_LIMIT | uses  02072f229409f822
+  src/lib/api.ts#api | calls  5fabbf2261e0368d
+  src/orders/usePlaceOrder.ts#orderSchema | calls  29ed8427630db6c9
+  rules: decides, if (amount > ORDER_LIMIT) @9
+  rules: refuses, throw new Error('The order is above the limit'); @9
+  rules: input must fit, max(ORDER_LIMIT) @6
+  rules: input must fit, min(1) @6
+  exits: HTTP CALL, write, /orders @10
+  exits: NAVIGATION, go,  @3
+
+6694eb6990 EVENT Orders: onDone <OrderForm>
+  src/pages/Orders.tsx#refresh | entry  4f40c881ef331ad8
+  exits: NAVIGATION, go,  @3
+
+2b5d9b55d4 ROUTE /account
+  src/App.tsx#router.Route~2 | entry  48c9f4739a7263ac
+  src/pages/Account.js#default | shows  a857686f7cd49977
+  src/pages/Account.js#mapDispatchToProps | uses  13afd879d12ba8f4
+  src/pages/Account.js#Account | uses  9479256f904ba201
+  src/pages/Account.js#mapDispatchToProps.onLogout | holds  d261e2cf5f5ecb3b
+  src/pages/Account.js#mapDispatchToProps.onExport | holds  5cc7e63fd664909c
+  src/pages/Account.js#Account.export | holds POSSIBLE eed2df13cd064935
+  src/pages/Account.js#Account.render | called by React  8e862bfbaeb4fc0f
+  src/reducer.js#session | handled by POSSIBLE f06455a9cac036ab
+  exits: STATE, dispatch, { type: 'LOGOUT' } @7
+  exits: HTTP CALL, write, POST /api/export @8
+  exits: BROWSER STORAGE, write, session, POSSIBLE @4
+  gap: this.exporters[kind]() is chosen at run time @21
+  starts: Account: onClick <button> "Export"
+  starts: Account: onClick <button> "Log out"
+  starts: Account: onClick <button> "Save"
+  starts: /help
+
+ac3ab6091a ROUTE /help
+  src/pages/Account.js#Account.render.Route | entry  b64d57c17e4f4a2c
+  src/pages/Help.jsx#Help | shows  86437ffc4f7e9cce
+  starts: /help/more
+
+430e3e1324 ROUTE /help/more
+  src/pages/Account.js#Account.render.Route.Route | entry  4d8e6b6eca38016f
+
+a35cda9f9a ROUTE /orders
+  src/App.tsx#router.Route | entry  772b0c0b04560b00
+  src/lib/paths.ts#paths | uses  d3985835d5d4ed1f
+  src/App.tsx#router.Route.lazy | holds  f748e463af473d4a
+  src/lib/paths.ts#paths.orders.getHref | holds POSSIBLE c9bbe96f5d3950fa
+  src/lib/paths.ts#paths.account.getHref | holds POSSIBLE 8c214716a5bc60ae
+  src/pages/Orders.tsx#Orders | loads  8adc392442deb5ce
+  src/orders/OrderForm.tsx#OrderForm | shows  17189c664f4984e7
+  src/orders/usePlaceOrder.ts#usePlaceOrder | calls  5233dc3f2ba3a4d6
+  src/orders/OrderForm.tsx#OrderForm.<input>.onChange | uses  c728cc5743625d6e
+  src/orders/Button.tsx#Button | shows  7ad1d9fd4879c402
+  src/orders/usePlaceOrder.ts#placeOrder | uses  baf4c4472e607298
+  src/orders/usePlaceOrder.ts#ORDER_LIMIT | uses  02072f229409f822
+  src/lib/api.ts#api | calls  5fabbf2261e0368d
+  src/orders/usePlaceOrder.ts#orderSchema | calls  29ed8427630db6c9
+  rules: input must fit, required @22
+  rules: shows only if, amount > 100 @23
+  rules: disabled if, disabled={amount === 0} @24
+  rules: decides, if (amount > ORDER_LIMIT) @9
+  rules: refuses, throw new Error('The order is above the limit'); @9
+  rules: input must fit, max(ORDER_LIMIT) @6
+  rules: input must fit, min(1) @6
+  exits: HTTP CALL, write, /orders @10
+  starts: OrderForm: onPress <Button> "Cancel"
+  starts: OrderForm: onPress <Button> "Large order"
+  starts: OrderForm: onSubmit <form>
+  starts: Orders: onDone <OrderForm>
+  starts: /orders/:id
+
+6b0d2c7c91 ROUTE /orders/:id
+  src/App.tsx#router.Route.Route | entry  12232e3cf7df43e8
+  src/pages/Account.js#default | shows  a857686f7cd49977
+  src/pages/Account.js#mapDispatchToProps | uses  13afd879d12ba8f4
+  src/pages/Account.js#Account | uses  9479256f904ba201
+  src/pages/Account.js#mapDispatchToProps.onLogout | holds  d261e2cf5f5ecb3b
+  src/pages/Account.js#mapDispatchToProps.onExport | holds  5cc7e63fd664909c
+  src/pages/Account.js#Account.export | holds POSSIBLE eed2df13cd064935
+  src/pages/Account.js#Account.render | called by React  8e862bfbaeb4fc0f
+  src/reducer.js#session | handled by POSSIBLE f06455a9cac036ab
+  exits: STATE, dispatch, { type: 'LOGOUT' } @7
+  exits: HTTP CALL, write, POST /api/export @8
+  exits: BROWSER STORAGE, write, session, POSSIBLE @4
+  gap: this.exporters[kind]() is chosen at run time @21
+  starts: Account: onClick <button> "Export"
+  starts: Account: onClick <button> "Log out"
+  starts: Account: onClick <button> "Save"
+  starts: /help
+
+096756b727 START src/main.tsx
+  src/main.tsx#(file) | entry  d5c4338656801a61
+  src/App.tsx#App | shows  b2b7538af2fa1d1b
+  src/actions.ts#printOrder | set up when its file is loaded POSSIBLE 5f8983a9fae52b62
+  src/App.tsx#router | uses  7c5f0d858c1a07e0
+  src/actions.ts#register | calls POSSIBLE 939b93a31ec3c307
+  src/actions.ts#printOrder.run | holds POSSIBLE 3da9f9ce82a67a91
+  src/actions.ts#all | calls POSSIBLE ed450d64d3570cb3
+  exits: NAVIGATION, new window, /print, POSSIBLE @4
+  starts: /account
+  starts: /orders
+
+- `src/orders/usePlaceOrder.ts#applyVoucher` src/orders/usePlaceOrder.ts:18

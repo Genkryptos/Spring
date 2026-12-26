@@ -1,0 +1,155 @@
+Files: 6
+Flows: 8 (COMMAND 3, PUBLIC 4, SCRIPT 1)
+Calls: 42, of which 92% are resolved
+Gaps, where the code decides at run time what to call: 4
+Code that no flow reaches: 1 part
+
+
+aa05a86a91 COMMAND shop
+  shop.cli.main | entry  79e7191e121b7360
+  shop.cli.order | uses  b91792605c3d4c9c
+  shop.cli.export | uses  3e06936c6d7239fe
+  shop.cli.plugin | calls  dde6c828f7c1f2bc
+  shop.orders.place_order | calls  5e577c75dcbd6f31
+  shop.orders.OrderService.export | calls  cf8315c97ad63ecc
+  shop.orders.OrderService | calls  e82642c6a0422eb7
+  shop.orders.OrderService.__init__ | calls  0a0779a2ae178164
+  shop.store.MemoryStore | calls  5633721ebca4a9fe
+  shop.store.MemoryStore.__init__ | calls  c76dc7c1dbf38a4c
+  shop.cli.PLUGINS | uses  2adfabfd8573ec1f
+  shop.store.SqlStore | calls  664bffc23469f59a
+  shop.store.SqlStore.__init__ | calls  ca10cf8828f9e7ad
+  shop.orders.OrderService.place | calls  e318946f178f8827
+  shop.store.Store | uses  3b0d00245602d7d9
+  shop.audit.Audit | named in text POSSIBLE c03d9ca18b8064e7
+  shop.audit.Audit.run | named in text POSSIBLE dd9efaeb95cb57eb
+  shop.cli | set up by  a2676d5e0543d280
+  shop.orders.ORDER_LIMIT | uses  d88dd4d64270fbb0
+  shop.orders.OrderError | calls  92418b6da1310ef6
+  shop.store.Store.save | calls  a957ace9278aea77
+  shop.store.MemoryStore.save | calls POSSIBLE b9fa3bc8311d82e1
+  shop.store.SqlStore.save | calls POSSIBLE 96adda90f196fc4b
+  shop.orders.OrderService._announce | calls  b79183fcc587113a
+  shop.orders | set up by  6609e849fa5b57d5
+  rules: asks for, p.add_argument("--amount", type=int, required=True) @30
+  rules: asks for, p.add_argument("--kind", choices=["csv"]) @33
+  rules: decides, if not args @36
+  rules: stops, sys.exit("Nothing to do") @37
+  rules: decides, if order["amount"] > ORDER_LIMIT @21
+  rules: refuses, raise OrderError("The order is above the limit") @22
+  rules: refuses, raise NotImplementedError @3
+  exits: FILE, write, audit.log, POSSIBLE @3
+  exits: DATABASE, write, INSERT INTO orders VALUES (?), POSSIBLE @11
+  exits: HTTP CALL, call, req @29
+  gap: getattr(importlib.import_module(module), cls)() is chosen at run time @14
+  gap: getattr with a name that is worked out at run time @14
+  gap: getattr(self, "export_" + kind)() is chosen at run time @32
+  gap: getattr with a name that is worked out at run time @32
+
+b806350cca COMMAND subcommand export
+  shop.cli.export | entry  3e06936c6d7239fe
+  shop.orders.OrderService.export | calls  cf8315c97ad63ecc
+  shop.orders.OrderService | calls  e82642c6a0422eb7
+  shop.orders.OrderService.__init__ | calls  0a0779a2ae178164
+  shop.store.MemoryStore | calls  5633721ebca4a9fe
+  shop.store.MemoryStore.__init__ | calls  c76dc7c1dbf38a4c
+  shop.store.Store | uses  3b0d00245602d7d9
+  gap: getattr(self, "export_" + kind)() is chosen at run time @32
+  gap: getattr with a name that is worked out at run time @32
+
+5dccc6ad9a COMMAND subcommand order
+  shop.cli.order | entry  b91792605c3d4c9c
+  shop.cli.plugin | calls  dde6c828f7c1f2bc
+  shop.orders.place_order | calls  5e577c75dcbd6f31
+  shop.cli.PLUGINS | uses  2adfabfd8573ec1f
+  shop.orders.OrderService | calls  e82642c6a0422eb7
+  shop.orders.OrderService.__init__ | calls  0a0779a2ae178164
+  shop.store.SqlStore | calls  664bffc23469f59a
+  shop.store.SqlStore.__init__ | calls  ca10cf8828f9e7ad
+  shop.orders.OrderService.place | calls  e318946f178f8827
+  shop.audit.Audit | named in text POSSIBLE c03d9ca18b8064e7
+  shop.audit.Audit.run | named in text POSSIBLE dd9efaeb95cb57eb
+  shop.cli | set up by  a2676d5e0543d280
+  shop.store.Store | uses  3b0d00245602d7d9
+  shop.orders.ORDER_LIMIT | uses  d88dd4d64270fbb0
+  shop.orders.OrderError | calls  92418b6da1310ef6
+  shop.store.Store.save | calls  a957ace9278aea77
+  shop.store.MemoryStore.save | calls POSSIBLE b9fa3bc8311d82e1
+  shop.store.SqlStore.save | calls POSSIBLE 96adda90f196fc4b
+  shop.orders.OrderService._announce | calls  b79183fcc587113a
+  shop.orders | set up by  6609e849fa5b57d5
+  rules: decides, if order["amount"] > ORDER_LIMIT @21
+  rules: refuses, raise OrderError("The order is above the limit") @22
+  rules: refuses, raise NotImplementedError @3
+  exits: FILE, write, audit.log, POSSIBLE @3
+  exits: DATABASE, write, INSERT INTO orders VALUES (?), POSSIBLE @11
+  exits: HTTP CALL, call, req @29
+  gap: getattr(importlib.import_module(module), cls)() is chosen at run time @14
+  gap: getattr with a name that is worked out at run time @14
+
+0b6e01c47b PUBLIC shop.OrderService.export
+  shop.orders.OrderService.export | entry  cf8315c97ad63ecc
+  gap: getattr(self, "export_" + kind)() is chosen at run time @32
+  gap: getattr with a name that is worked out at run time @32
+
+e1e8f2d923 PUBLIC shop.OrderService.export_csv
+  shop.orders.OrderService.export_csv | entry  aaef7c45134835b3
+
+b22686fb62 PUBLIC shop.OrderService.place
+  shop.orders.OrderService.place | entry  e318946f178f8827
+  shop.orders.ORDER_LIMIT | uses  d88dd4d64270fbb0
+  shop.orders.OrderError | calls  92418b6da1310ef6
+  shop.store.Store.save | calls  a957ace9278aea77
+  shop.store.MemoryStore.save | calls POSSIBLE b9fa3bc8311d82e1
+  shop.store.SqlStore.save | calls POSSIBLE 96adda90f196fc4b
+  shop.orders.OrderService._announce | calls  b79183fcc587113a
+  shop.orders | set up by  6609e849fa5b57d5
+  rules: decides, if order["amount"] > ORDER_LIMIT @21
+  rules: refuses, raise OrderError("The order is above the limit") @22
+  rules: refuses, raise NotImplementedError @3
+  exits: DATABASE, write, INSERT INTO orders VALUES (?), POSSIBLE @11
+  exits: HTTP CALL, call, req @29
+
+0746b60009 PUBLIC shop.place_order
+  shop.orders.place_order | entry  5e577c75dcbd6f31
+  shop.orders.OrderService | calls  e82642c6a0422eb7
+  shop.orders.OrderService.__init__ | calls  0a0779a2ae178164
+  shop.store.SqlStore | calls  664bffc23469f59a
+  shop.store.SqlStore.__init__ | calls  ca10cf8828f9e7ad
+  shop.orders.OrderService.place | calls  e318946f178f8827
+  shop.store.Store | uses  3b0d00245602d7d9
+  shop.orders.ORDER_LIMIT | uses  d88dd4d64270fbb0
+  shop.orders.OrderError | calls  92418b6da1310ef6
+  shop.store.Store.save | calls  a957ace9278aea77
+  shop.store.MemoryStore.save | calls POSSIBLE b9fa3bc8311d82e1
+  shop.store.SqlStore.save | calls POSSIBLE 96adda90f196fc4b
+  shop.orders.OrderService._announce | calls  b79183fcc587113a
+  shop.orders | set up by  6609e849fa5b57d5
+  rules: decides, if order["amount"] > ORDER_LIMIT @21
+  rules: refuses, raise OrderError("The order is above the limit") @22
+  rules: refuses, raise NotImplementedError @3
+  exits: DATABASE, write, INSERT INTO orders VALUES (?), POSSIBLE @11
+  exits: HTTP CALL, call, req @29
+
+2aa541a9c3 SCRIPT python shop/nightly.py
+  shop.nightly | entry  2fa638d17aae398e
+  shop.orders.OrderService.place | calls  e318946f178f8827
+  shop.orders.OrderService | calls  e82642c6a0422eb7
+  shop.orders.OrderService.__init__ | calls  0a0779a2ae178164
+  shop.store.MemoryStore | calls  5633721ebca4a9fe
+  shop.store.MemoryStore.__init__ | calls  c76dc7c1dbf38a4c
+  shop.orders.ORDER_LIMIT | uses  d88dd4d64270fbb0
+  shop.orders.OrderError | calls  92418b6da1310ef6
+  shop.store.Store.save | calls  a957ace9278aea77
+  shop.store.MemoryStore.save | calls POSSIBLE b9fa3bc8311d82e1
+  shop.store.SqlStore.save | calls POSSIBLE 96adda90f196fc4b
+  shop.orders.OrderService._announce | calls  b79183fcc587113a
+  shop.store.Store | uses  3b0d00245602d7d9
+  shop.orders | set up by  6609e849fa5b57d5
+  rules: decides, if order["amount"] > ORDER_LIMIT @21
+  rules: refuses, raise OrderError("The order is above the limit") @22
+  rules: refuses, raise NotImplementedError @3
+  exits: DATABASE, write, INSERT INTO orders VALUES (?), POSSIBLE @11
+  exits: HTTP CALL, call, req @29
+
+- `shop.orders.apply_voucher` shop/orders.py:44
