@@ -251,6 +251,14 @@ echo '-- giftCards, GIFT_CARD; evoucher vouchery' > "$RES/words.sql"; cp $ARCHIV
 if ! grep -q '^- gift card: 1 file, `src/main/resources/words.sql`' "$A/out/stories/order-archive.report.md" || ! grep -q '^- voucher: in no file' "$A/out/stories/order-archive.report.md"; then echo "FAIL: the search of the reviewer's words"; grep '^- ' "$A/out/stories/order-archive.report.md"; exit 1; fi; rm "$RES/words.sql"
 sed "$(file order-archive.json 'after 90 days')" $ARCHIVE.check.json > "$A/repo/order-archive.check.json"; cp $ARCHIVE.json "$A/repo/"
 if ! $CAPMAP report "$A/repo/order-archive.check.json" "$A/repo/order-archive.json" --out "$A/out" > "$A/report.txt" || ! grep -q 'order-archive.json is not part of the code' "$A/report.txt"; then echo "FAIL: the story was accepted as its own proof"; cat "$A/report.txt"; exit 1; fi; rm "$A"/repo/order-archive*
+# no evidence, but code quoted: shown as nearby code until a person has looked; not without a quote that holds
+near() {  # name, quote, review, expected line count of the flag
+    sed "/gift cards or vouchers/s/\$/ \"evidence\": [{ \"file\": \"src\/main\/resources\/application.yml\", \"quote\": \"$2\" }],/; /\"voucher\"/,/review/s/\"review\": null/\"review\": $3/" $ARCHIVE.check.json > "$A/order-archive.check.json"
+    if ! judge || [ "$(grep -cE '^\| AC4 .*\*\*No evidence found\*\*, nearby code|nearby code quoted: AC4\.' "$A/out/stories/order-archive.report.md")" != "$4" ]; then echo "FAIL: nearby code: $1"; cat "$A/report.txt"; exit 1; fi
+}
+near "a quote that holds" "after-days: 90" null 2
+near "an invented quote" "after-days: 30" null 0
+near "a person looked" "after-days: 90" '{ "by": "Test Reviewer", "verdict": "New" }' 0
 # two runs: the report says where they disagree, and the second never changes a verdict or stops the report
 TWO=$ARCHIVE.second.check.json; cp $ARCHIVE.check.json $TWO "$A/"
 if ! judge || ! diff -u $ARCHIVE.second.report.md "$A/out/stories/order-archive.report.md"; then echo "FAIL: two runs: report changed"; cat "$A/report.txt"; exit 1; fi

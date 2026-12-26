@@ -147,6 +147,7 @@ Not counted as evidence: documentation, test code, build output, the story and c
 | `Exists`, but one of its demands has no quote that holds | the same, and which demand it is |
 | `limits` on something that exists | `Exists`, with limits, and the list of them |
 | a `verdict` that does not follow from the `demands` | the verdict that follows, with a remark |
+| `No evidence found`, with a quote that holds | the verdict, marked `nearby code` |
 | the quoted code changed | `Can't tell`, `STALE`, even if a person had confirmed it |
 | the wording of the criterion changed | `Can't tell`, `Story changed` |
 | no verdict for a criterion | `Not judged` |
@@ -154,18 +155,22 @@ Not counted as evidence: documentation, test code, build output, the story and c
 | evidence added after a review | the review stands, with a remark that the person may not have seen it |
 | `Extend` without `missing`, `No evidence found` without `searched` | the verdict, with a remark |
 
-### Demands and limits
+### Verdicts, limits and nearby code
 
-The assistant does not give a verdict for a whole criterion. It lists the demands in it, says for each one whether the code meets it, with a quote, and `report` adds them up:
+The AI model judges, capmap records and checks. The skill gives it four short definitions and no more: rules that helped on one repository led to wrong verdicts on the next.
 
-| `met` | Verdict |
+| Verdict | When |
 |---|---|
-| all `yes` | `Exists` |
-| any `partly`, or `yes` next to `no` | `Extend` |
-| all `no` | `No evidence found` |
-| anything else, with `can't see` | `Can't tell` |
+| `Exists` | every demand is met by code that is quoted |
+| `Extend` | some demands are met, or the feature is there but behaves differently |
+| `No evidence found` | a search found nothing that does this |
+| `Can't tell` | the code cannot answer it, or the criterion is too vague |
 
-A condition that the criterion does not mention, such as "only if archiving is switched on", goes in `limits`. It does not lower the verdict: the report says `Exists`, with limits, and a person decides whether that is good enough. A check file with a `verdict` and no `demands` still works.
+A condition that the criterion does not mention, such as "only if archiving is switched on", goes in `limits`. It does not lower the verdict: the report says `Exists`, with limits, and a person decides whether that is good enough.
+
+`No evidence found` with a quote that holds is shown as `nearby code`, at the top of the report too. It is often code that nothing calls yet, so a person decides whether the feature must be built or finished.
+
+Check files that list `demands` instead of a `verdict` still work. `report` adds them up: all `yes` is `Exists`; any `partly`, or `yes` next to `no`, is `Extend`; all `no` is `No evidence found`; anything else is `Can't tell`.
 
 ### Two runs
 

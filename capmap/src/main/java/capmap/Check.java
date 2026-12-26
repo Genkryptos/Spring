@@ -29,6 +29,8 @@ final class Check {
         Boolean agree() { return second == null || proposed() == null || second.proposed() == null ? null : proposed().equals(second.proposed()); }
         /** The code does it, but only under conditions that the story does not mention. A person decides whether that is good enough. */
         boolean limited() { return !limits.isEmpty() && shown().startsWith("Exists"); }
+        /** Nothing does it, says the proposal, but it quotes code. That code may be a start that nothing uses yet, so a person should look. */
+        boolean nearby() { return review == null && shown().equals("No evidence found") && !proof.isEmpty(); }
         String counted() { return !judged ? "not judged" : unproven() && !stale && !reworded ? "not proven" : shown(); }
     }
     /** Evidence that was found. changed = it was right once, but the code is different now. */
@@ -227,6 +229,7 @@ final class Check {
         b.append(confirmed == items.size() ? "**Every verdict is confirmed by a person.**" : "**" + confirmed + " of " + items.size() + " verdicts confirmed by a person.** The others are proposals.");
         if (conflicts > 0) b.append(" **").append(conflicts).append(conflicts == 1 ? " conflicts" : " conflict").append(" with what the code does today.**");
         long limited = items.values().stream().filter(i -> i.limited() && i.review == null).count(); if (limited > 0) b.append(" **").append(limited).append(limited == 1 ? " exists" : " exist").append(" only with limits: is that good enough?**");
+        List<String> near = items.values().stream().filter(Item::nearby).map(i -> i.id).toList(); if (!near.isEmpty()) b.append(" **No evidence found, but nearby code quoted: ").append(String.join(", ", near)).append(". Is it a start?**");
         if (problems > 0) b.append(" **capmap has remarks on ").append(problems).append(", see below.**");
         if (judge != null) b.append("\n\nProposed by ").append(line(judge)).append('.');
         if (twice) {
@@ -238,7 +241,7 @@ final class Check {
         if (!general.isEmpty()) { b.append("\n\nRemarks on the check file:\n"); for (String g : general) b.append("\n- ").append(line(g)); }
         b.append("\n\n| | Criterion | Verdict | Status |\n|---|---|---|---|\n");
         for (var a : asked.entrySet()) { Item i = items.get(a.getKey());
-            b.append("| ").append(i.id).append(" | ").append(line(a.getValue().get("text"))).append(" | **").append(i.shown()).append("**").append(i.limited() ? ", with limits" : "").append(i.review != null && i.review.conflict ? ", conflict" : "")
+            b.append("| ").append(i.id).append(" | ").append(line(a.getValue().get("text"))).append(" | **").append(i.shown()).append("**").append(i.limited() ? ", with limits" : i.nearby() ? ", nearby code" : "").append(i.review != null && i.review.conflict ? ", conflict" : "")
                     .append(" | ").append(!i.judged ? "Open" : i.reworded ? "Story changed, check again" : i.stale ? "STALE, check again" : (i.review != null ? "Confirmed by " + line(i.review.by) : "Proposed" + (!twice ? "" : i.agree() == null ? ", one run only" : i.agree() ? ", both runs agree" : ", **runs disagree**: " + i.second.proposed())) + (i.problems.isEmpty() ? "" : ", see remarks")).append(" |\n"); }
 
         for (var a : asked.entrySet()) {
@@ -254,7 +257,7 @@ final class Check {
             }
             if (!i.problems.isEmpty()) { b.append("**Remarks by capmap:**\n\n"); for (String p : i.problems) b.append("- ").append(line(p)).append('\n'); b.append('\n'); }
             demands(b, i);
-            if (i.settled().equals("No evidence found") && !i.proof.isEmpty() && i.demands.isEmpty()) b.append("Nearest code, which does not do this:\n\n");
+            if (i.settled().equals("No evidence found") && !i.proof.isEmpty() && i.demands.isEmpty()) b.append("Nearest code, which does not do this, says the proposal:\n\n");
             evidence(b, i, rest(i));
             if (!i.flows.isEmpty()) { b.append("\nFlows:\n\n"); for (String f : i.flows) flow(b, f); }
             if (!i.searched.isEmpty() && !hits.isEmpty()) { if (!i.demands.isEmpty()) tidy(b); b.append(i.proof.isEmpty() && i.flows.isEmpty() && i.demands.isEmpty() ? "" : "\n"); searched(b, i); }
