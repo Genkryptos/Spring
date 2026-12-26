@@ -21,7 +21,7 @@ capmap has already collected the facts. Your job is only to describe them. Do no
    - `STALE` right after writing: you copied a hash wrongly, or the flow file is older than the index. Copy it again from the flow file. Never type the hash from the error message.
 5. Tell the user what you wrote, and list anything from "Report, do not hide" below. A person reviews the file before it is committed.
 
-If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, or ask the user for it. If it cannot be run at all, say that the file has not been checked.
+If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, else `~/.capmap/capmap.jar`, or ask the user for it. If it cannot be run at all, say that the file has not been checked.
 
 ## Format
 

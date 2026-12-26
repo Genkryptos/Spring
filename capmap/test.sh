@@ -42,7 +42,22 @@ done
 for X in extract-capability/SKILL.md check-story/SKILL.md releaseinit/capmap-libs.gradle; do N=$(basename "${X%/SKILL.md}"); if [ ! -f "skills/$X" ] || ! grep -q "$N" skills/releaseinit/SKILL.md; then echo "FAIL: releaseinit needs $X"; exit 1; fi; done
 for C in $(grep -ohE '`capmap [a-z]+' skills/*/SKILL.md | awk '{print $2}' | sort -u); do if ! $CAPMAP | grep -q "capmap $C "; then echo "FAIL: a skill uses the unknown command capmap $C"; exit 1; fi; done
 if ! $CAPMAP --help | grep -q "capmap index "; then echo "FAIL: --help does not show the usage"; exit 1; fi
+# The brd skill can be replaced, so the structure it shows is a contract: capmap must read it
+sed -n '/^```json$/,/^```$/p' skills/brd/SKILL.md | sed '1d;$d' > "$OUT/reminders.json"
+if ! $CAPMAP match "$OUT/reminders.json" --out "$OUT/a" 2>&1 | grep -q '^AC2  The organizer can turn reminders off'; then echo "FAIL: capmap cannot read the structure in the brd skill"; exit 1; fi
 echo "PASS: skills can be loaded"
+
+# Whatever a BRD skill writes, it reaches check-story in one structure, or not at all. No index is needed
+N="$OUT/new"; mkdir "$N"; sed '1s/^/  /' "$OUT/reminders.json" > "$N/same.json"; $CAPMAP story "$N/same.json" --out "$N/none" > "$N/same.txt"; cp "$N/same.json" "$N/once.json"; $CAPMAP story "$N/same.json" >> "$N/same.txt"
+printf '\357\273\277{"source":"BRD 7","criteria":[{"text":"Buyers  get\\na mail","prio":1},"Refunds are TBD",{"text":"third","id":"AC 9"},{"id":7,"text":"Third"},{"id":"AC4","text":"last"}]}' > "$N/Loose File.json"; $CAPMAP story "$N/Loose File.json" > "$N/loose.txt"
+printf '{"title":"loose-file","criteria":[{"id":"AC1","text":"Buyers get a mail"},{"id":"AC2","text":"Refunds are TBD"},{"id":"AC-9","text":"third"},{"id":"7","text":"Third"},{"id":"AC4","text":"last"}]}' > "$N/want.json"; $CAPMAP story "$N/want.json" > /dev/null
+if grep -q "CHANGED\|LOOK AT" "$N/same.txt" || ! cmp -s "$N/same.json" "$N/once.json" || ! cmp -s "$N/Loose File.json" "$N/want.json"; then echo "FAIL: a story file is not brought into the one structure"; diff "$N/Loose File.json" "$N/want.json"; cat "$N/same.txt" "$N/loose.txt"; exit 1; fi
+for X in 'field "source"' 'AC1: left out the field "prio"' 'no usable id, now AC2' 'id "AC 9" is now AC-9' 'AC2 has an open point' '7 says the same as AC-9' 'READY .*5 criteria'; do if ! grep -q "$X" "$N/loose.txt"; then echo "FAIL: capmap story does not say: $X"; exit 1; fi; done
+bad() { printf '%s' "$1" > "$N/bad.json"; if $CAPMAP story "$N/bad.json" > "$N/bad.txt" || ! grep -q "PROBLEM  .*$2" "$N/bad.txt" || [ "$(cat "$N/bad.json")" != "$1" ]; then echo "FAIL: capmap story must refuse and not change: $1"; exit 1; fi; }
+bad 'Buyers get a mail' 'not valid JSON'; bad '{"acs":["x"]}' 'no list called'; bad '{"criteria":[]}' 'is empty'; bad '{"criteria":[{"id":"A","text":"x"},{"id":"A","text":"y"}]}' 'two criteria are called A'; bad '{"criteria":[{"id":"A","text":" "}]}' 'A has no "text"'
+for D in brd check-story; do if ! grep -q '`review-brd`' "skills/$D/SKILL.md"; then echo "FAIL: $D does not mention the review"; exit 1; fi; done
+if ! grep -q 'capmap story' skills/check-story/SKILL.md; then echo "FAIL: check-story does not check the structure"; exit 1; fi
+echo "PASS: every story file gets the same structure"
 
 # Add an endpoint that sorts first, add a parameter to a handler and push code down the file
 cp -r src/test/sample "$OUT/changed"
@@ -328,3 +343,13 @@ echo 'package shop; class Boot { Object admin = Seed.user("me", "FAKE-seed"); }'
 remark2 "a secret that another file reveals" "contains a secret" "$(file src/main/java/shop/Boot.java 'Seed.user(\\"me\\", \\"FAKE-seed\\")')"
 if grep -rqa FAKE "$A/out"; then echo "FAIL: secrets in the output"; exit 1; fi
 echo "PASS: report checks quotes from any file"
+
+# One command sets up a repository, and running it again changes nothing. HOME is replaced, so the real ~/.capmap is left alone
+R="$OUT/my repo"; mkdir -p "$R/.claude/skills/other" "$OUT/home"; touch "$R/pom.xml" "$R/.claude/skills/other/SKILL.md"; printf 'target/' > "$R/.gitignore"
+for I in 1 2; do if ! HOME="$OUT/home" sh setup.sh "$R" > "$OUT/setup.txt" 2>&1; then echo "FAIL: setup.sh"; cat "$OUT/setup.txt"; exit 1; fi; done
+if [ "$(cat "$R/.gitignore")" != "$(printf 'target/\ncapmap-out/')" ] || [ ! -f "$R/.claude/skills/other/SKILL.md" ] || ! diff -r skills "$R/.claude/skills" | grep -qx "Only in $R/.claude/skills: other"; then echo "FAIL: setup.sh changed the repository in another way than it says"; exit 1; fi
+echo "our own" > "$R/.claude/skills/brd/SKILL.md"; echo old > "$R/.claude/skills/check-story/SKILL.md"; HOME="$OUT/home" sh setup.sh "$R" > /dev/null
+if [ "$(cat "$R/.claude/skills/brd/SKILL.md")" != "our own" ] || ! cmp -s skills/check-story/SKILL.md "$R/.claude/skills/check-story/SKILL.md"; then echo "FAIL: an update must keep a replaced brd skill and renew the others"; exit 1; fi
+if ! java -jar "$OUT/home/.capmap/capmap.jar" | grep -q "capmap index "; then echo "FAIL: setup.sh installed no working jar"; exit 1; fi
+if HOME="$OUT/home" sh setup.sh "$OUT/lib" > "$OUT/setup.txt" 2>&1 || ! grep -q "no pom.xml" "$OUT/setup.txt" || [ -e "$OUT/lib/.claude" ]; then echo "FAIL: setup.sh accepts a folder without a Java project"; exit 1; fi
+echo "PASS: one command sets up a repository"

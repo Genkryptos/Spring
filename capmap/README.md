@@ -4,20 +4,26 @@ Maps what a Java codebase does: every entry point, the code it runs, the busines
 
 Phase 1 is the code index. It uses no AI, so the same code always gives the same result. Phase 2 adds capabilities: descriptions in business words, written by an AI assistant, checked against the code by capmap and reviewed by a person. Phase 3 checks a story against both: what exists, what to extend and what was not found.
 
-## Quick start, with Claude Code or GitHub Copilot
+## Set up with one command
 
-1. Build capmap (below), then install the skills once in the repository you want to describe. Both tools read this folder:
+In the top folder of your Java repository:
 
-   ```
-   mkdir -p /path/to/repo/.claude/skills
-   cp -r skills/* /path/to/repo/.claude/skills/
-   ```
+```
+curl -fsSL https://raw.githubusercontent.com/Genkryptos/Spring/main/capmap/setup.sh | sh
+```
 
-2. Tell them where the jar is: `export CAPMAP_JAR=/path/to/capmap.jar`
-3. Open the repository in the tool and ask it to run the `releaseinit` skill, for example "run releaseinit for the orders area". In Claude Code you can type `/releaseinit orders`. It collects the libraries, indexes the code and describes that area. A person reviews the result.
-4. From then on, ask "check story.json against the code".
+It needs git, Maven and JDK 17 or later, on macOS, Linux, or Windows with Git Bash or WSL. It builds capmap, puts the jar in `~/.capmap/`, copies the skills to `.claude/skills/`, where both Claude Code and GitHub Copilot find them, and adds `capmap-out/` to `.gitignore`. Run it again to update. A `brd` skill that is already there is kept. [setup.sh](setup.sh) is short, so you can read it first.
 
-Commit `capabilities/`, with the baseline file in it. Run step 3 again for each release: it then works only on what changed, also in a fresh clone on another computer.
+If you have this repository already, `sh capmap/setup.sh /path/to/your/repo` does the same without downloading it.
+
+Then, in Claude Code or Copilot:
+
+1. **Once per release:** ask it to run the `releaseinit` skill, for example "run releaseinit for the orders area". In Claude Code you can type `/releaseinit orders`. It collects the libraries, indexes the code and describes that area. A person reviews the result.
+2. **For each story:** paste the acceptance criteria and ask "check this against the code". The `brd` skill puts them into a story file, `review-brd` reviews it, and `check-story` checks it against the code. If you have that file already, ask "check story.json against the code".
+
+Commit `.claude/skills/`, so your team has the skills too. Each person still runs the command once, for the jar.
+
+Commit `capabilities/`, with the baseline file in it. Run `releaseinit` again for each release: it then works only on what changed, also in a fresh clone on another computer.
 
 ## Build
 
@@ -35,6 +41,7 @@ java -jar target/capmap.jar index /path/to/repo --classpath "/tmp/libs/*"
 java -jar target/capmap.jar flows
 java -jar target/capmap.jar flow 7f50305a53
 java -jar target/capmap.jar search transfer limit
+java -jar target/capmap.jar story story.json
 java -jar target/capmap.jar save capabilities/
 java -jar target/capmap.jar report checks/story.check.json story.json
 ```
@@ -115,11 +122,22 @@ Evidence in a capability can point to a method, `shop.OrderService#place(Order)`
 
 The `check-story` skill does this with an AI assistant:
 
-1. It reads criteria that are already split. capmap does not split stories:
+1. It reads a story file with separate criteria. capmap itself does not split stories:
 
    ```json
    { "title": "Voucher rules", "criteria": [{ "id": "AC1", "text": "A shopper can claim a voucher." }] }
    ```
+
+   The `brd` skill makes this file from any text. It is a folder of its own, `skills/brd/`, so that you can put in your own: replace `.claude/skills/brd/SKILL.md` in your repository, keep `name: brd`, and write the same structure.
+
+   Whoever made the file, it is reviewed before the handover. The `review-brd` skill compares it with the original text. Then `capmap story <file>` makes sure of the structure. It always writes the same fields in the same order, and it needs no index:
+
+   | Output | Meaning |
+   |---|---|
+   | `READY` | the file is in the one structure. The exit code is 0 |
+   | `CHANGED` | put right without guessing: a missing title or id, a sign in an id that is not allowed, an extra field that was left out |
+   | `LOOK AT` | does not stop anything: two criteria say the same, or one has an open point such as TBD |
+   | `PROBLEM` | someone has to solve it: no valid JSON, no criteria, a criterion without text, the same id twice. The file is not changed, and the exit code is 1 |
 
 2. The assistant searches the repository freely and judges what each criterion asks for in `checks/<story>.check.json`. `skills/check-story/SKILL.md` has the format.
 3. `capmap report checks/<story>.check.json <story file>` checks every quote and writes the report.

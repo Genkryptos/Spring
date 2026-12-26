@@ -12,11 +12,11 @@ These steps are for any AI model or tool. They need only reading files, searchin
 
 You propose and capmap records. Nothing here stops the user: a gap or a doubt goes into the report, not in their way. A person confirms every verdict. Never say that a feature is new or does not exist: say that no evidence was found.
 
-If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, or ask the user for it.
+If `capmap` is not a command here, use `java -jar <capmap.jar>` with the path in the variable `CAPMAP_JAR`, else `~/.capmap/capmap.jar`, or ask the user for it.
 
 ## 1. Get ready
 
-1. Read the story file. Do not split, merge or reword the criteria. If they are separate but in another format, copy them word for word into a new file in this format and say so. If they are not separate yet, ask the user.
+1. Read the story file. Do not split, merge or reword the criteria. If you were given text or another format instead of this file, make the file with the `brd` skill and let `review-brd` review it first. Without these skills, copy criteria that are separate word for word into a file in this format and say so, and ask the user if they are not separate yet. Then always run `capmap story <file>`, also if the file came from someone else: it makes sure of the structure. Correct what it calls a `PROBLEM`, and go on when it says `READY`.
 2. Run `capmap index` as the `releaseinit` skill does, normally `capmap index . --classpath "capmap-out/libs/*"`. It takes seconds if nothing changed. If there is no `capmap-out/` yet, run `capmap index .` yourself, make sure `capmap-out/` is in `.gitignore`, and mention that `releaseinit` gives a fuller index. If this project has its own rules file, pass it with `--rules` here and to `capmap report`, which says so if it is missing.
 3. If `capabilities/` has files, read those that fit the story. They say in business words what the code does, and where. Run `capmap save capabilities/` first: it marks those that are out of date as `STALE`. Do not rely on them.
 

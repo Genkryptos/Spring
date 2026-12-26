@@ -17,6 +17,7 @@ public final class Main {
           capmap save <file|folder> check capability JSON and load it; a folder replaces what is loaded
           capmap delta <folder>     what changed since the capabilities in this folder were accepted
           capmap baseline <folder>  accept them: record the code as it is now
+          capmap story <file>       check a story file before it is used, and write it in the one structure capmap reads
           capmap match <story>      optional: suggest flows and capabilities for each acceptance criterion (JSON, already split)
           capmap report <file> [story]  record the verdicts for a story, check their quotes and write the report
           capmap verify <file>      compare endpoints with a running app's /actuator/mappings JSON
@@ -33,6 +34,7 @@ public final class Main {
         Path out = Path.of(opt.getOrDefault("out", "capmap-out"));
         String cmd = args.get(0);
         if (cmd.equals("index")) { need(args, 2); index(Path.of(args.get(1)), opt, out); return; }
+        if (cmd.equals("story")) { need(args, 2); story(Path.of(args.get(1))); return; }
         if (!Set.of("flows", "flow", "search", "verify", "save", "match", "report", "delta", "baseline").contains(cmd)) fail("Unknown command: " + cmd);
         Path db = out.resolve("graph.db");
         if (!Files.exists(db)) fail("No index at " + db + ". Run: capmap index <repo>");
@@ -69,6 +71,15 @@ public final class Main {
                 case "verify" -> { need(args, 2); verify(s, Path.of(args.get(1))); }
             }
         }
+    }
+    /** Needs no index: whoever writes the story may not have the code. */
+    private static void story(Path f) throws Exception {
+        if (!Files.isRegularFile(f)) fail("No such file: " + f);
+        Story.Checked c = Story.check(f);
+        if (c.json() != null) c.changed().forEach(x -> System.out.println("  CHANGED  " + x)); c.remarks().forEach(x -> System.out.println("  LOOK AT  " + x)); c.problems().forEach(x -> System.out.println("  PROBLEM  " + x));
+        if (c.json() == null) { System.out.println("NOT READY " + f + ": solve the problems and run this again. The file was not changed.\nIt must look like {\"title\": \"...\", \"criteria\": [{\"id\": \"AC1\", \"text\": \"...\"}]}"); System.exit(1); }
+        if (!Files.readString(f).equals(c.json())) { Path tmp = Files.writeString(f.resolveSibling(f.getFileName() + ".tmp"), c.json()); Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING); }
+        System.out.println("READY " + f + ": " + c.criteria() + (c.criteria() == 1 ? " criterion" : " criteria"));
     }
     /** Turns "libs/*" into the jars inside it; the compiler API does not do this for us. */
     private static String expand(String cp) throws Exception {

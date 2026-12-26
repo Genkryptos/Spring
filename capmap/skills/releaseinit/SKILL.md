@@ -12,7 +12,7 @@ Tell the user at the start: this runs the project's own build tool to fetch libr
 
 ## 1. Get ready
 
-1. Find capmap: the command `capmap`, else the path in the variable `CAPMAP_JAR`, else ask the user where `capmap.jar` is. With a jar, `capmap` below means `java -jar <that path>`. It needs Java 17 or later.
+1. Find capmap: the command `capmap`, else the path in the variable `CAPMAP_JAR`, else `~/.capmap/capmap.jar`, else ask the user where `capmap.jar` is. With a jar, `capmap` below means `java -jar <that path>`. It needs Java 17 or later.
 2. In a Git repository, run `git check-ignore -q capmap-out/` (with the slash). If it is not ignored, add `capmap-out/` to `.gitignore`. It holds copies of the source code and must not be committed.
 3. If `capabilities/capmap-baseline.tsv` exists, this repository was set up before, by you or by someone else, and the file came with Git. This is a **refresh**: only what changed since then needs work. Do not describe again what has not changed. Tell the user which case it is.
 
